@@ -1,6 +1,6 @@
 // Offline cache: the app keeps working with no internet after the first visit.
-const CACHE = 'classwiz-qr-v8';
-const FILES = ['./', 'index.html', 'decoder.js', 'jsQR.js', 'manifest.json', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'classwiz-qr-v9';
+const FILES = ['./', 'index.html', 'decoder.js', 'jsQR.js', 'manifest.json', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE)
     .then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))

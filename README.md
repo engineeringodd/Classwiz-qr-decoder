@@ -1,10 +1,28 @@
 # ClassWiz QR Reader
 
-Offline web app that reads the QR codes made by the Casio fx-991CW and shows the
-expression, answer, table and graph, without visiting wes.casio.com.
+### ▶️ Open the app: **https://engineeringodd.github.io/Classwiz-qr-decoder/**
 
-Open `index.html` from a web server (e.g. GitHub Pages). After the first visit it works offline
-and can be added to the home screen.
+Read the QR codes made by the **Casio fx-991CW** calculator and see the expression, answer,
+table and graph — **offline**, without visiting wes.casio.com and without a VPN.
+
+- 📷 Scan the calculator's QR code with your phone camera (or from a photo)
+- 📈 Graph f(x) and g(x), with zoom, pan and tap-to-read values
+- 📋 Full table for Table mode, solutions for Equation mode, answers for Calculate mode
+- ✏️ Edit the expression or type your own function
+- ✈️ Works with no internet after the first visit; nothing is sent anywhere
+
+## Install on your phone
+
+1. Open the link above once while you have internet.
+2. Add it to your home screen:
+   - **iPhone (Safari):** Share button → **Add to Home Screen**
+   - **Android (Chrome):** ⋮ menu → **Add to Home screen** / **Install app**
+3. Open it from the home screen. It now works offline.
+
+## How to use
+
+1. On the calculator, make a QR code of what is on the screen.
+2. In the app, tap **Scan with camera** and point it at the QR code.
 
 ## QR format (reverse-engineered)
 

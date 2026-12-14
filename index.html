@@ -212,7 +212,7 @@
     <ul class="hist" id="hist"></ul>
   </section>
 
-  <footer id="foot">Works offline · nothing is sent anywhere</footer>
+  <footer id="foot">Version 4 · works offline · nothing is sent anywhere</footer>
 </main>
 
 <div id="cam" class="hidden">
@@ -222,7 +222,7 @@
 </div>
 
 <script src="jsQR.js"></script>
-<script src="decoder.js"></script>
+<script src="decoder.js?v=4"></script>
 <script>
 (() => {
   'use strict';
@@ -828,7 +828,15 @@
 
   // offline support
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    // when a new version installs, reload once so it's used straight away
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !reloaded) { reloaded = true; location.reload(); }
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+      .then((reg) => { reg.update().catch(() => {}); })
+      .catch(() => {});
   }
   window.__show = show; // for testing
 })();

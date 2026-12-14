@@ -32,12 +32,14 @@ URL: `http://wes.casio.com/ncal/index.php?q=FIELD+FIELD+...`, each field `LETTER
 |---|---|
 | I | model/version (`005A`) |
 | U | calculator ID |
-| M | mode: first byte `C4` Calculate, `88` Table, `45` Equation |
-| S | settings + checksum (last 4 hex) |
+| M | mode: first hex digit `C` Calculate, `8` Table, `4` Equation (then 2 digits of sub-type) |
+| S | settings; 4th digit = angle unit (`4` degrees, `5` radians); last 4 hex = checksum |
 | E | expression / f(x) |
 | G | g(x) (Table mode) |
 | P | table range: start, end, step (9 chars each) |
-| Q | answer shown on screen |
+| Q | answer shown on screen (type + 23 digits + 4-digit exponent code) |
+| C | Equation mode coefficients (20 chars each) |
+| R | Equation mode results: `EQ` + 1 char + 20-char numbers |
 
 ### Expression bytes
 
@@ -45,23 +47,40 @@ URL: `http://wes.casio.com/ncal/index.php?q=FIELD+FIELD+...`, each field `LETTER
 |---|---|---|---|
 | 30–39 | 0–9 | 2E | . |
 | 47 | x | 21 | e |
-| 22 | π | A5 | = |
-| A6 | + | A7 | − |
-| A8 | × | A9 | ÷ |
-| C0 | (−) | 60 | ( |
+| 22 | π | 40 | Ans |
+| A5 | = | A6 | + |
+| A7 | − | A8 | × |
+| A9 | ÷ | AD | P (nPr) |
+| AE | C (nCr) | C0 | (−) |
+| D8 | ! | 60 | ( |
 | D0 | ) | 77 | sin( |
 | 78 | cos( | 79 | tan( |
-| 7D | log( | 75 | ln( |
-| C9 | power template | 74 | √ template |
-| 68 | Abs template | C8 | fraction template |
-| CA | ⁿ√ template | | |
+| 7A | sin⁻¹( | 7B | cos⁻¹( |
+| 7C | tan⁻¹( | 7D | log( |
+| 75 | ln( | | |
 
-Templates: one-box templates are `CODE 1A … 1B`; multi-box are `CODE 1D 1A … 1B 1A … 1B 1E`.
+Templates (followed by boxes):
 
-### Table numbers (P)
+| Code | Template | Code | Template |
+|---|---|---|---|
+| C9 | power x^□ | 74 | √□ |
+| 68 | Abs(□) | C8 | fraction □/□ |
+| CA | ⁿ√□ | 7D | log□(□) |
+| 51 | ∫(f, a, b) | 52 | d/dx(f) at a |
+| 50 | Σ(f, a, b) | | |
 
-9 characters: 6 mantissa digits (d.ddddd), then a 3-digit exponent code =
-100 + exponent, plus 500 if negative. `100000100`=1, `500000099`=0.5, `100000601`=−10, `000000000`=0.
+Boxes: `1A … 1B`, several boxes in one group are separated by `1C`
+(e.g. ∫: `51 1A f 1C a 1C b 1B`). Some templates wrap their boxes in `1D … 1E`
+(fraction: `C8 1D 1A a 1B 1A b 1B 1E`).
+
+### Numbers
+
+All numbers are mantissa digits (d.ddd…) followed by an exponent code = 100 + exponent,
+plus 500 if the number is negative.
+
+- Table range (P): 6 digits + 3-digit code. `100000100`=1, `500000099`=0.5, `100000601`=−10, `000000000`=0.
+- Equation coefficients/results (C, R): `0` + 15 digits + 4-digit code. `02000000000000000100` = 2.
+- Answer (Q): type + 23 digits + 4-digit code. Type `0` = decimal, `2` = fraction (`1A2` = 1/2), `8` = exact root form.
 
 ## Editing
 

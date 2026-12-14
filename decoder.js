@@ -13,32 +13,43 @@
     0x47: { s: 'x', k: 'var' },
     0x21: { s: 'e', k: 'const', v: Math.E },
     0x22: { s: 'π', k: 'const', v: Math.PI },
+    0x40: { s: 'Ans', k: 'ans' },
     0xA5: { s: '=', k: 'eq' },
     0xA6: { s: '+', k: 'op', v: '+' },
     0xA7: { s: '−', k: 'op', v: '-' },
     0xA8: { s: '×', k: 'op', v: '*' },
     0xA9: { s: '÷', k: 'op', v: '/' },
+    0xAD: { s: 'P', k: 'op', v: 'P' },   // nPr
+    0xAE: { s: 'C', k: 'op', v: 'C' },   // nCr
     0xC0: { s: '−', k: 'neg' },
+    0xD8: { s: '!', k: 'fact' },
     0x60: { s: '(', k: 'lp' },
     0xD0: { s: ')', k: 'rp' },
     // functions that include their own opening bracket
     0x77: { s: 'sin(', k: 'fn', v: 'sin' },
     0x78: { s: 'cos(', k: 'fn', v: 'cos' },
     0x79: { s: 'tan(', k: 'fn', v: 'tan' },
+    0x7A: { s: 'sin⁻¹(', k: 'fn', v: 'asin' },
+    0x7B: { s: 'cos⁻¹(', k: 'fn', v: 'acos' },
+    0x7C: { s: 'tan⁻¹(', k: 'fn', v: 'atan' },
     0x7D: { s: 'log(', k: 'fn', v: 'log' },
     0x75: { s: 'ln(', k: 'fn', v: 'ln' },
   };
 
-  // Templates: code followed by boxes (1A..1B), multi-box ones wrapped in 1D..1E
+  // Templates: CODE 1A box (1C box)* 1B   or   CODE 1D 1A box 1B 1A box 1B ... 1E
   const TEMPLATES = {
-    0xC9: { name: 'pow', boxes: 1 },   // x^□ (applies to what comes before)
-    0x74: { name: 'sqrt', boxes: 1 },  // √□
-    0x68: { name: 'abs', boxes: 1 },   // Abs(□)
-    0xC8: { name: 'frac', boxes: 2 },  // □/□
-    0xCA: { name: 'root', boxes: 2 },  // ⁿ√□  (index, radicand)
+    0xC9: { name: 'pow' },       // x^□ (applies to what comes before)
+    0x74: { name: 'sqrt' },      // √□
+    0x68: { name: 'abs' },       // Abs(□)
+    0xC8: { name: 'frac' },      // □/□
+    0xCA: { name: 'root' },      // ⁿ√□  (index, radicand)
+    0x7D: { name: 'log' },       // log□(□)  (base, value)
+    0x50: { name: 'sum' },       // Σ(f, from, to)
+    0x51: { name: 'integral' },  // ∫(f, from, to)
+    0x52: { name: 'deriv' },     // d/dx(f) at x=a
   };
 
-  const MODES = { 0xC4: 'Calculate', 0x88: 'Table', 0x45: 'Equation' };
+  const MODES = { 0xC: 'Calculate', 0x8: 'Table', 0x4: 'Equation' }; // by first hex digit of M
 
   const hex2 = (n) => n.toString(16).toUpperCase().padStart(2, '0');
 
@@ -49,7 +60,7 @@
     const q = m ? m[1] : text; // also accept just the q=... part
     const fields = {};
     q.split(/\+|%20| /).forEach((part) => {
-      const mm = part.match(/^([A-Za-z])-([0-9A-Fa-f]*)$/);
+      const mm = part.match(/^([A-Za-z])-([0-9A-Za-z]*)$/);
       if (mm) fields[mm[1].toUpperCase()] = mm[2].toUpperCase();
     });
     if (!fields.E && !fields.M) throw new Error('This doesn\'t look like a Casio calculator QR code.');
@@ -62,24 +73,45 @@
     return out;
   }
 
-  // ---- Table range numbers (P field): 6 digits + 3-digit exponent code ----
-  // exponent code = 100 + exponent, plus 500 when the number is negative.
-  //   100000100 = 1, 500000099 = 0.5, 100000601 = -10, 000000000 = 0
-  function decodeNumber9(s) {
-    const digits = s.slice(0, 6);
-    let code = parseInt(s.slice(6, 9), 10);
-    if (/^0+$/.test(digits)) return 0;
+  // ---- Numbers --------------------------------------------------------------
+  // Mantissa digits d.ddd… followed by an exponent code = 100 + exponent (+500 if negative).
+  function decodeSci(digits, codeStr) {
+    let code = parseInt(codeStr, 10);
+    if (!/[1-9]/.test(digits) || isNaN(code)) return 0;
     const neg = code >= 500;
     if (neg) code -= 500;
-    const exp = code - 100;
-    let v = parseFloat(digits[0] + '.' + digits.slice(1)) * Math.pow(10, exp);
-    v = parseFloat(v.toPrecision(10));
+    let v = parseFloat(digits[0] + '.' + digits.slice(1)) * Math.pow(10, code - 100);
+    v = parseFloat(v.toPrecision(15));
     return neg ? -v : v;
   }
+  // Table range (P): 6 digits + 3-digit code.  100000100 = 1, 500000099 = 0.5, 100000601 = -10
+  const decodeNumber9 = (s) => decodeSci(s.slice(0, 6), s.slice(6, 9));
 
   function decodeRange(p) {
     if (!p || p.length < 27) return null;
     return { start: decodeNumber9(p.slice(0, 9)), end: decodeNumber9(p.slice(9, 18)), step: decodeNumber9(p.slice(18, 27)) };
+  }
+
+  // Equation coefficients/results (C, R): 20 chars = type + 15 digits + 4-digit code
+  function decodeNumber20(s) {
+    if (s.length < 20) return null;
+    if (s[0] === '0') return decodeSci(s.slice(1, 16), s.slice(16, 20));
+    return null; // other types (e.g. 8 = exact root form) not decoded; we recompute instead
+  }
+  const chunks = (s, w) => { const o = []; for (let i = 0; i + w <= s.length; i += w) o.push(s.slice(i, i + w)); return o; };
+
+  // Calculator's answer (Q): type + 23 digits + 4-digit code
+  function decodeAnswer(q) {
+    if (!q || q.length < 28) return null;
+    const type = q[0];
+    if (type === '0') return { value: decodeSci(q.slice(1, 24), q.slice(24, 28)) };
+    if (type === '2') { // fraction like 1A2 = 1/2 (code - 100 = number of characters)
+      const len = parseInt(q.slice(24, 28), 10) - 100;
+      const parts = q.slice(1, 1 + Math.max(0, len)).split('A').map(Number);
+      if (parts.length === 2 && parts[1]) return { value: parts[0] / parts[1], text: parts[0] + '/' + parts[1] };
+      if (parts.length === 3 && parts[2]) return { value: parts[0] + parts[1] / parts[2], text: parts[0] + ' ' + parts[1] + '/' + parts[2] };
+    }
+    return null;
   }
 
   // ---- Bytes -> layout tree ----------------------------------------------
@@ -87,28 +119,32 @@
   function buildTree(bytes) {
     let i = 0;
     const unknown = new Set();
-    function readBox() {
-      // expects bytes[i] === 0x1A
+    function readGroup() { // at 1A: read boxes separated by 1C until 1B
       i++;
-      const items = readSeq(0x1B);
-      i++; // skip 1B
-      return items;
+      const boxes = [];
+      for (;;) {
+        boxes.push(readSeq([0x1B, 0x1C]));
+        if (bytes[i] === 0x1C) { i++; continue; }
+        if (bytes[i] === 0x1B) i++;
+        break;
+      }
+      return boxes;
     }
-    function readSeq(stop) {
+    function readSeq(stops) {
       const items = [];
-      while (i < bytes.length && bytes[i] !== stop) {
+      while (i < bytes.length && !stops.includes(bytes[i])) {
         const b = bytes[i];
-        if (b === 0x1B || b === 0x1E) { i++; continue; } // stray closer
+        if (b === 0x1B || b === 0x1C || b === 0x1E) { i++; continue; } // stray closer
         i++;
         if (bytes[i] === 0x1D) { // multi-box template
           i++;
           const boxes = [];
-          while (i < bytes.length && bytes[i] === 0x1A) boxes.push(readBox());
+          while (i < bytes.length && bytes[i] === 0x1A) boxes.push(...readGroup());
           if (bytes[i] === 0x1E) i++;
           if (!TEMPLATES[b]) unknown.add(b);
           items.push({ t: 'tpl', code: b, boxes });
-        } else if (bytes[i] === 0x1A && (TEMPLATES[b] || !TOKENS[b])) { // single-box template
-          const boxes = [readBox()];
+        } else if (bytes[i] === 0x1A) { // box template
+          const boxes = readGroup();
           if (!TEMPLATES[b]) unknown.add(b);
           items.push({ t: 'tpl', code: b, boxes });
         } else {
@@ -118,29 +154,21 @@
       }
       return items;
     }
-    const tree = readSeq(-1);
+    const tree = readSeq([]);
     return { tree, unknown: [...unknown] };
   }
 
-  // ---- Layout tree -> HTML (pretty display) ------------------------------
+  // HTML straight from the layout tree (used when the expression can't be parsed)
   const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-  function toHtml(items) {
+  function treeHtml(items) {
     return items.map((it) => {
       if (it.t === 'tok') {
         const tk = TOKENS[it.code];
         if (!tk) return `<span class="unk">[${hex2(it.code)}]</span>`;
-        if (tk.k === 'var') return '<i>x</i>';
-        return esc(tk.s);
+        return tk.k === 'var' ? '<i>x</i>' : esc(tk.s);
       }
-      const b = it.boxes.map(toHtml);
-      switch (it.code) {
-        case 0xC9: return `<sup>${b[0]}</sup>`;
-        case 0x74: return `√<span class="ov">${b[0]}</span>`;
-        case 0x68: return `|${b[0]}|`;
-        case 0xC8: return `<span class="frac"><span>${b[0]}</span><span>${b[1]}</span></span>`;
-        case 0xCA: return `<sup class="idx">${b[0]}</sup>√<span class="ov">${b[1]}</span>`;
-        default: return `<span class="unk">[${hex2(it.code)}]</span>(${b.join(', ')})`;
-      }
+      const b = it.boxes.map(treeHtml);
+      return (TEMPLATES[it.code] ? TEMPLATES[it.code].name : `<span class="unk">[${hex2(it.code)}]</span>`) + '(' + b.join(', ') + ')';
     }).join('');
   }
 
@@ -158,18 +186,20 @@
       const box = (n) => { out.push({ k: 'lp' }); flatten(it.boxes[n] || [], out); out.push({ k: 'rp' }); };
       if (tpl.name === 'pow') { out.push({ k: 'op', v: '^' }); box(0); }
       else if (tpl.name === 'frac') { out.push({ k: 'lp' }); box(0); out.push({ k: 'op', v: '/' }); box(1); out.push({ k: 'rp' }); }
-      else if (tpl.name === 'root') { out.push({ k: 'fn', v: 'root' }); flatten(it.boxes[0] || [], out); out.push({ k: 'comma' }); flatten(it.boxes[1] || [], out); out.push({ k: 'rp' }); }
-      else { out.push({ k: 'fn', v: tpl.name }); flatten(it.boxes[0] || [], out); out.push({ k: 'rp' }); }
+      else {
+        out.push({ k: 'fn', v: tpl.name });
+        it.boxes.forEach((bx, n) => { if (n) out.push({ k: 'comma' }); flatten(bx, out); });
+        out.push({ k: 'rp' });
+      }
     }
     return out;
   }
 
-  // ---- Parser (Casio priority: implicit × binds tighter than × and ÷) ------
-  // Produces an AST; evaluate with evalAst(ast, x, degrees).
+  // ---- Parser ----------------------------------------------------------------
+  // Casio priority (high→low): postfix (!), ^, (−), implicit ×, nCr/nPr, × ÷, + −
   function parseTokens(toks) {
-    // merge digits into numbers
     const t = [];
-    for (let i = 0; i < toks.length; i++) {
+    for (let i = 0; i < toks.length; i++) { // merge digits into numbers
       if (toks[i].k === 'digit') {
         let s = '';
         while (i < toks.length && toks[i].k === 'digit') s += toks[i++].s;
@@ -180,20 +210,22 @@
     }
     let p = 0;
     const peek = () => t[p];
-    const startsFactor = (tk) => tk && (tk.k === 'num' || tk.k === 'var' || tk.k === 'const' || tk.k === 'lp' || tk.k === 'fn');
+    const isOp = (...ops) => peek() && peek().k === 'op' && ops.includes(peek().v);
+    const startsFactor = (tk) => tk && ['num', 'var', 'const', 'lp', 'fn', 'ans'].includes(tk.k);
 
     function expr() {
       let a = term();
-      while (peek() && peek().k === 'op' && (peek().v === '+' || peek().v === '-')) {
-        const op = t[p++].v; a = { op, a, b: term() };
-      }
+      while (isOp('+', '-')) { const op = t[p++].v; a = { op, a, b: term() }; }
       return a;
     }
     function term() {
+      let a = perm();
+      while (isOp('*', '/')) { const op = t[p++].v; a = { op, a, b: perm() }; }
+      return a;
+    }
+    function perm() {
       let a = implicit();
-      while (peek() && peek().k === 'op' && (peek().v === '*' || peek().v === '/')) {
-        const op = t[p++].v; a = { op, a, b: implicit() };
-      }
+      while (isOp('C', 'P')) { const op = t[p++].v; a = { op, a, b: implicit() }; }
       return a;
     }
     function implicit() {
@@ -205,13 +237,17 @@
       if (peek() && peek().k === 'neg') { p++; return { op: 'neg', a: unary() }; }
       return power();
     }
+    function postfix(a) {
+      while (peek() && peek().k === 'fact') { p++; a = { fn: 'fact', args: [a] }; }
+      return a;
+    }
     function power() {
-      let a = primary();
-      while (peek() && peek().k === 'op' && peek().v === '^') {
+      let a = postfix(primary());
+      while (isOp('^')) {
         p++;
         let neg = false;
         while (peek() && peek().k === 'neg') { p++; neg = !neg; } // allow x^-1
-        let b = primary();
+        let b = postfix(primary());
         if (neg) b = { op: 'neg', a: b };
         a = { op: '^', a, b };
       }
@@ -224,12 +260,15 @@
       if (tk.k === 'num') return { num: tk.v };
       if (tk.k === 'const') return { num: tk.v, name: tk.s };
       if (tk.k === 'var') return { x: true };
+      if (tk.k === 'ans') return { ans: true };
       if (tk.k === 'lp') { const e = expr(); closeParen(); return e; }
       if (tk.k === 'fn') {
         if (tk.noParen) return { fn: tk.v, args: [power()] }; // typed "√2" or "sin x"
         const args = [expr()];
         while (peek() && peek().k === 'comma') { p++; args.push(expr()); }
         closeParen();
+        const need = { sum: 3, integral: 3, deriv: 2, root: 2 }[tk.v];
+        if (need && args.length !== need) throw new Error(tk.v === 'root' ? 'Write root(n, x)' : FN_HELP[tk.v]);
         return { fn: tk.v, args };
       }
       if (tk.k === 'rp') throw new Error('Unexpected ")"');
@@ -241,26 +280,46 @@
     if (p < t.length) throw new Error(t[p].k === 'rp' ? 'Too many ")"' : 'Unexpected "' + (t[p].s || t[p].k) + '"');
     return ast;
   }
+  const FN_HELP = {
+    sum: 'Write Σ(expression, from, to), e.g. Σ(x,1,5)',
+    integral: 'Write ∫(expression, from, to), e.g. ∫(x^2,0,1)',
+    deriv: 'Write d/dx(expression, at), e.g. d/dx(x^2,3)',
+  };
 
+  // ---- Evaluation -----------------------------------------------------------
+  // deg: true = degrees, false = radians
   function evalAst(n, x, deg) {
     if (n.num !== undefined) return n.num;
     if (n.x) return x;
+    if (n.ans) return NaN; // Ans isn't stored in the QR code
     if (n.fn) {
+      // calculus: the x inside is the "dummy" variable
+      if (n.fn === 'integral' || n.fn === 'sum' || n.fn === 'deriv') {
+        const f = (t) => evalAst(n.args[0], t, deg);
+        const a = evalAst(n.args[1], x, deg);
+        if (n.fn === 'deriv') return derivative(f, a);
+        const b = evalAst(n.args[2], x, deg);
+        return n.fn === 'integral' ? integrate(f, a, b) : sum(f, a, b);
+      }
       const a = n.args.map((m) => evalAst(m, x, deg));
       const r = deg ? Math.PI / 180 : 1;
       switch (n.fn) {
-        case 'sin': return cleanTrig(Math.sin(a[0] * r));
-        case 'cos': return cleanTrig(Math.cos(a[0] * r));
+        case 'sin': return clean(Math.sin(a[0] * r));
+        case 'cos': return clean(Math.cos(a[0] * r));
         case 'tan': {
           if (deg && Math.abs(((a[0] % 180) + 180) % 180 - 90) < 1e-9) return NaN;
-          return cleanTrig(Math.tan(a[0] * r));
+          return clean(Math.tan(a[0] * r));
         }
+        case 'asin': return clean(Math.asin(a[0]) / r);
+        case 'acos': return clean(Math.acos(a[0]) / r);
+        case 'atan': return clean(Math.atan(a[0]) / r);
         case 'log': return a.length > 1 ? Math.log(a[1]) / Math.log(a[0]) : Math.log10(a[0]);
         case 'ln': return Math.log(a[0]);
         case 'sqrt': return Math.sqrt(a[0]);
+        case 'cbrt': return nthRoot(a[0], 3);
         case 'abs': return Math.abs(a[0]);
         case 'root': return nthRoot(a[1], a[0]);
-        case 'cbrt': return nthRoot(a[0], 3);
+        case 'fact': return factorial(a[0]);
       }
       return NaN;
     }
@@ -272,6 +331,8 @@
       case '-': return a - b;
       case '*': return a * b;
       case '/': return a / b;
+      case 'C': return nCr(a, b);
+      case 'P': return nPr(a, b);
       case '^': {
         if (a < 0 && !Number.isInteger(b)) { // allow odd roots like (-8)^(1/3)
           const inv = 1 / b, k = Math.round(inv);
@@ -282,57 +343,89 @@
     }
     return NaN;
   }
-  function cleanTrig(v) { return Math.abs(v) < 1e-12 ? 0 : v; }
+  const clean = (v) => (Math.abs(v) < 1e-12 ? 0 : Math.abs(v - Math.round(v)) < 1e-12 ? Math.round(v) : v);
   function nthRoot(v, n) {
     if (v < 0 && Number.isInteger(n) && n % 2 !== 0) return -Math.pow(-v, 1 / n);
     return Math.pow(v, 1 / n);
   }
-
-  function usesX(n) {
-    if (!n) return false;
-    if (n.x) return true;
-    if (n.args) return n.args.some(usesX);
-    return usesX(n.a) || usesX(n.b);
+  function factorial(n) {
+    if (!Number.isInteger(n) || n < 0 || n > 170) return NaN;
+    let r = 1; for (let i = 2; i <= n; i++) r *= i; return r;
   }
-
-  // Compile one expression field (hex) into { html, fn, error, unknown, usesX }
-  function compileExpr(hex) {
-    const bytes = hexToBytes(hex || '');
-    const { tree, unknown } = buildTree(bytes);
-    const res = { html: toHtml(tree), unknown, hex };
-    try {
-      // split on "=" (Equation mode): solve lhs - rhs = 0
-      const eqAt = tree.findIndex((it) => it.t === 'tok' && it.code === 0xA5);
-      if (eqAt >= 0) {
-        const l = parseTokens(flatten(tree.slice(0, eqAt)));
-        const r = parseTokens(flatten(tree.slice(eqAt + 1)));
-        res.isEquation = true;
-        res.ast = { op: '-', a: l, b: r };
-        res.lhsAst = l; res.rhsAst = r;
-      } else {
-        res.ast = parseTokens(flatten(tree));
+  function nPr(n, r) {
+    if (![n, r].every(Number.isInteger) || r < 0 || n < 0 || r > n) return NaN;
+    let v = 1; for (let i = 0; i < r; i++) v *= n - i; return v;
+  }
+  function nCr(n, r) {
+    if (![n, r].every(Number.isInteger) || r < 0 || n < 0 || r > n) return NaN;
+    r = Math.min(r, n - r);
+    let v = 1; for (let i = 1; i <= r; i++) v = v * (n - r + i) / i; return Math.round(v);
+  }
+  // Tanh-sinh quadrature: very accurate, and handles functions that blow up at the ends (like 1/√x from 0)
+  function integrate(f, a, b) {
+    if (!isFinite(a) || !isFinite(b)) return NaN;
+    if (a === b) return 0;
+    const r = (b - a) / 2;
+    let prev = NaN;
+    for (let level = 2; level <= 7; level++) {
+      const h = Math.pow(2, -level);
+      let s = 0;
+      for (let t = -4; t <= 4 + 1e-12; t += h) {
+        const u = Math.PI / 2 * Math.sinh(t);
+        const ch = Math.cosh(u);
+        const w = Math.PI / 2 * Math.cosh(t) / (ch * ch);
+        if (w < 1e-300) continue;
+        // measure from the nearest end so points right next to it stay precise
+        const xpt = u < 0 ? a + r * 2 / (1 + Math.exp(-2 * u)) : b - r * 2 / (1 + Math.exp(2 * u));
+        if (xpt === a || xpt === b) continue;
+        const v = f(xpt);
+        if (isFinite(v)) s += w * v;
+        else if (Math.abs(Math.tanh(u)) < 1 - 1e-9) return NaN; // blows up inside the interval
       }
-      res.usesX = usesX(res.ast);
-      res.fn = (x, deg) => evalAst(res.ast, x, deg);
-      res.text = res.isEquation ? astToText(res.lhsAst) + '=' + astToText(res.rhsAst) : astToText(res.ast);
-    } catch (e) {
-      res.error = e.message;
-      res.text = '';
+      s *= h * r;
+      if (Math.abs(s - prev) <= 1e-12 * Math.max(1, Math.abs(s))) { prev = s; break; }
+      prev = s;
     }
-    if (!bytes.length) { res.empty = true; delete res.error; }
-    return res;
+    return isFinite(prev) ? parseFloat(prev.toPrecision(14)) : NaN;
+  }
+  function derivative(f, a) {
+    if (!isFinite(a)) return NaN;
+    const D = (h) => (f(a + h) - f(a - h)) / (2 * h);
+    const h = 1e-3 * Math.max(1, Math.abs(a));
+    const d1 = D(h), d2 = D(h / 2), d3 = D(h / 4);
+    const r1 = (4 * d2 - d1) / 3, r2 = (4 * d3 - d2) / 3;
+    const v = (16 * r2 - r1) / 15;
+    return isFinite(v) ? parseFloat(v.toPrecision(10)) : NaN;
+  }
+  function sum(f, a, b) {
+    if (!Number.isInteger(a) || !Number.isInteger(b) || b < a || b - a > 1e6) return NaN;
+    let s = 0; for (let k = a; k <= b; k++) s += f(k); return s;
   }
 
+  function usesWhat(n, key) {
+    if (!n) return false;
+    if (n[key]) return true;
+    if (n.fn === 'integral' || n.fn === 'sum' || n.fn === 'deriv') {
+      // x inside the calculus function is its own variable
+      return (key !== 'x' && usesWhat(n.args[0], key)) || n.args.slice(1).some((m) => usesWhat(m, key));
+    }
+    if (n.args) return n.args.some((m) => usesWhat(m, key));
+    return usesWhat(n.a, key) || usesWhat(n.b, key);
+  }
 
   // ---- Typed text -> tokens ---------------------------------------------------
-  // Accepts things like: x^2-3x+2   2sin(x)   √(x)+1   (x+1)/2   abs(x)   pi*x   x²
+  // Accepts things like: x^2-3x+2   2sin(x)   √(x)+1   (x+1)/2   abs(x)   pi*x   x²   5!   5C2   ∫(x^2,0,1)
   const TEXT_FNS = [
+    ['sin⁻¹', 'asin'], ['cos⁻¹', 'acos'], ['tan⁻¹', 'atan'],
+    ['arcsin', 'asin'], ['arccos', 'acos'], ['arctan', 'atan'], ['asin', 'asin'], ['acos', 'acos'], ['atan', 'atan'],
     ['sqrt', 'sqrt'], ['cbrt', 'cbrt'], ['root', 'root'], ['abs', 'abs'],
     ['sin', 'sin'], ['cos', 'cos'], ['tan', 'tan'], ['log', 'log'], ['ln', 'ln'],
+    ['integral', 'integral'], ['∫', 'integral'], ['d/dx', 'deriv'], ['deriv', 'deriv'], ['sum', 'sum'], ['σ', 'sum'],
     ['√', 'sqrt'], ['∛', 'cbrt'],
   ];
+  const MULTI_ARG = ['root', 'integral', 'deriv', 'sum'];
   function tokenizeText(str) {
-    const s = String(str).replace(/²/g, '^2').replace(/³/g, '^3');
+    const s = String(str).replace(/²/g, '^2').replace(/³/g, '^3').replace(/⁻¹(?!\s*\()/g, '^-1');
     const out = [];
     let i = 0;
     const prevAllowsNeg = () => {
@@ -354,16 +447,20 @@
         let j = i; while (s[j] === ' ') j++;
         if (s[j] === '(') { i = j + 1; out.push({ k: 'fn', v: fm[1], s: fm[0] }); }
         else {
-          if (fm[1] === 'root') throw new Error('Write root(n, x), e.g. root(4, x)');
+          if (MULTI_ARG.includes(fm[1])) throw new Error(fm[1] === 'root' ? 'Write root(n, x), e.g. root(4, x)' : FN_HELP[fm[1]]);
           out.push({ k: 'fn', v: fm[1], s: fm[0], noParen: true });
         }
         continue;
       }
       if (low.startsWith('pi')) { out.push({ k: 'const', v: Math.PI, s: 'π' }); i += 2; continue; }
+      if (low.startsWith('ans')) { out.push({ k: 'ans', s: 'Ans' }); i += 3; continue; }
       i++;
       if (c === 'π') out.push({ k: 'const', v: Math.PI, s: 'π' });
       else if (c === 'e' || c === 'E') out.push({ k: 'const', v: Math.E, s: 'e' });
       else if (c === 'x' || c === 'X') out.push({ k: 'var', s: 'x' });
+      else if (c === 'C') out.push({ k: 'op', v: 'C', s: 'C' });
+      else if (c === 'P') out.push({ k: 'op', v: 'P', s: 'P' });
+      else if (c === '!') out.push({ k: 'fact', s: '!' });
       else if (c === '+') out.push({ k: 'op', v: '+', s: '+' });
       else if (c === '-' || c === '−' || c === '–') out.push(prevAllowsNeg() ? { k: 'neg', s: '−' } : { k: 'op', v: '-', s: '−' });
       else if (c === '*' || c === '×' || c === '·') out.push({ k: 'op', v: '*', s: '×' });
@@ -371,7 +468,7 @@
       else if (c === '^') out.push({ k: 'op', v: '^', s: '^' });
       else if (c === '(' || c === '[') out.push({ k: 'lp', s: '(' });
       else if (c === ')' || c === ']') out.push({ k: 'rp', s: ')' });
-      else if (c === ',') out.push({ k: 'comma', s: ',' });
+      else if (c === ',' || c === ';') out.push({ k: 'comma', s: ',' });
       else if (c === '=') out.push({ k: 'eq', s: '=' });
       else throw new Error('I don\'t understand "' + c + '"');
     }
@@ -381,11 +478,12 @@
   // ---- AST -> text (editable) and AST -> HTML (pretty) ---------------------
   function prec(n) {
     if (n.num !== undefined) return n.num < 0 ? 4 : 6;
-    if (n.x || n.fn) return 6;
+    if (n.x || n.fn || n.ans) return 6;
     switch (n.op) {
       case '+': case '-': return 1;
       case '*': return n.implicit ? 3 : 2;
       case '/': return 2;
+      case 'C': case 'P': return 2.5;
       case 'neg': return 4;
       case '^': return 5;
     }
@@ -393,29 +491,38 @@
   }
   const numText = (v) => {
     let s = parseFloat(v.toPrecision(12)).toString();
-    if (/e/.test(s)) { const [m, e] = s.split('e'); s = m + '*10^(' + parseInt(e, 10) + ')'; }
+    if (/e/.test(s)) { const [m, e] = s.split('e'); s = m + '×10^(' + parseInt(e, 10) + ')'; }
     return s;
   };
+  const INV = { asin: 'sin⁻¹', acos: 'cos⁻¹', atan: 'tan⁻¹' };
   function printAst(n, H) {
     const P = (s) => '(' + s + ')';
     const sub = (m) => printAst(m, H);
     const wrap = (m, cond) => (cond ? P(sub(m)) : sub(m));
+    const lim = (top, bot) => `<span class="lim"><span>${top}</span><span>${bot}</span></span>`;
     if (n.num !== undefined) {
       if (n.name) return n.name;
       const t = numText(Math.abs(n.num));
       return n.num < 0 ? (H ? '−' : '-') + t : t;
     }
     if (n.x) return H ? '<i>x</i>' : 'x';
+    if (n.ans) return 'Ans';
     if (n.fn) {
       const a = n.args.map(sub);
-      if (n.fn === 'sqrt') return H ? `√<span class="ov">${a[0]}</span>` : `√(${a[0]})`;
-      if (n.fn === 'cbrt') return H ? `<sup class="idx">3</sup>√<span class="ov">${a[0]}</span>` : `∛(${a[0]})`;
-      if (n.fn === 'root') {
-        if (!H && printAst(n.args[0], false) === '3') return `∛(${a[1]})`;
-        return H ? `<sup class="idx">${a[0]}</sup>√<span class="ov">${a[1]}</span>` : `root(${a[0]},${a[1]})`;
+      switch (n.fn) {
+        case 'sqrt': return H ? `√<span class="ov">${a[0]}</span>` : `√(${a[0]})`;
+        case 'cbrt': return H ? `<sup class="idx">3</sup>√<span class="ov">${a[0]}</span>` : `∛(${a[0]})`;
+        case 'root':
+          if (!H && printAst(n.args[0], false) === '3') return `∛(${a[1]})`;
+          return H ? `<sup class="idx">${a[0]}</sup>√<span class="ov">${a[1]}</span>` : `root(${a[0]},${a[1]})`;
+        case 'abs': return H ? `|${a[0]}|` : `abs(${a[0]})`;
+        case 'fact': return wrap(n.args[0], prec(n.args[0]) < 6 || n.args[0].fn === 'fact') + '!';
+        case 'log': if (a.length > 1) return H ? `log<sub>${a[0]}</sub>(${a[1]})` : `log(${a[0]},${a[1]})`; break;
+        case 'integral': return H ? `∫${lim(a[2], a[1])}(${a[0]})<i>dx</i>` : `∫(${a.join(',')})`;
+        case 'sum': return H ? `Σ${lim(a[2], '<i>x</i>=' + a[1])}(${a[0]})` : `Σ(${a.join(',')})`;
+        case 'deriv': return H ? `<span class="frac"><span><i>d</i></span><span><i>dx</i></span></span>(${a[0]})|<sub><i>x</i>=${a[1]}</sub>` : `d/dx(${a.join(',')})`;
       }
-      if (n.fn === 'abs') return H ? `|${a[0]}|` : `abs(${a[0]})`;
-      return n.fn + '(' + a.join(',') + ')';
+      return (INV[n.fn] || n.fn) + '(' + a.join(',') + ')';
     }
     const pa = n.a ? prec(n.a) : 6, pb = n.b ? prec(n.b) : 6;
     const isNeg = (m) => m.op === 'neg' || (m.num !== undefined && m.num < 0);
@@ -432,6 +539,8 @@
         }
         return wrap(n.a, pa < 2) + '×' + wrap(n.b, pb <= 2 && !(n.b.op === '*' && n.b.implicit) || isNeg(n.b));
       }
+      case 'C': case 'P':
+        return wrap(n.a, pa < 3) + (H ? `<span class="ncr">${n.op}</span>` : n.op) + wrap(n.b, pb < 3 || isNeg(n.b));
       case '/':
         if (H) return `<span class="frac"><span>${sub(n.a)}</span><span>${sub(n.b)}</span></span>`;
         return wrap(n.a, pa < 2) + '/' + wrap(n.b, pb <= 4);
@@ -456,8 +565,33 @@
       res.isEquation = true; res.lhsAst = l; res.rhsAst = r;
       res.ast = { op: '-', a: l, b: r };
     } else res.ast = parseTokens(toks);
-    res.usesX = usesX(res.ast);
+    res.usesX = usesWhat(res.ast, 'x');
+    res.usesAns = usesWhat(res.ast, 'ans');
     res.fn = (x, deg) => evalAst(res.ast, x, deg);
+    const pr = (m) => (res.isEquation ? m(res.lhsAst) + '=' + m(res.rhsAst) : m(res.ast));
+    res.text = pr(astToText);
+    res.html = pr(astToHtml);
+    return res;
+  }
+
+  // Compile a scanned expression field (hex)
+  function compileExpr(hex) {
+    const bytes = hexToBytes(hex || '');
+    const { tree, unknown } = buildTree(bytes);
+    const res = { unknown, hex };
+    if (!bytes.length) { res.empty = true; res.html = ''; res.text = ''; return res; }
+    try {
+      const toks = [];
+      for (const it of tree) {
+        if (it.t === 'tok' && it.code === 0xA5) toks.push({ k: 'eq' });
+        else flatten([it], toks);
+      }
+      finishCompiled(res, toks);
+    } catch (e) {
+      res.error = e.message;
+      res.text = '';
+      res.html = treeHtml(tree);
+    }
     return res;
   }
 
@@ -466,8 +600,9 @@
     const res = { text: String(str || ''), unknown: [] };
     if (!res.text.trim()) { res.empty = true; res.html = ''; return res; }
     try {
+      const keep = res.text;
       finishCompiled(res, tokenizeText(res.text));
-      res.html = res.isEquation ? astToHtml(res.lhsAst) + '=' + astToHtml(res.rhsAst) : astToHtml(res.ast);
+      res.text = keep;
     } catch (e) {
       res.error = e.message; res.html = '';
       delete res.fn; delete res.ast;
@@ -483,12 +618,11 @@
       if (Object.is(r, -0)) r = 0;
       if (!roots.some((q) => Math.abs(q - r) < 1e-7 * Math.max(1, Math.abs(r)))) roots.push(r);
     };
-    // fine scan near 0, coarser further out
     const pts = [];
     for (let x = lo; x <= hi; x += (Math.abs(x) < 20 ? 0.01 : 0.5)) pts.push(x);
-    let px = pts[0], pv = fn(px, deg);
+    const vals = pts.map((x) => fn(x, deg));
     for (let i = 1; i < pts.length; i++) {
-      const x = pts[i], v = fn(x, deg);
+      const px = pts[i - 1], pv = vals[i - 1], x = pts[i], v = vals[i];
       if (Math.abs(v) < 1e-12) add(x);
       else if (isFinite(v) && isFinite(pv) && pv * v < 0) {
         let a = px, b = x, fa = pv;
@@ -499,14 +633,13 @@
         const r = (a + b) / 2;
         if (Math.abs(fn(r, deg)) < 1e-6 * Math.max(1, Math.abs(pv), Math.abs(v))) add(r); // skip poles
       }
-      px = x; pv = v;
     }
     // double roots (touching zero): local minima of |f| near 0
     for (let i = 1; i < pts.length - 1; i++) {
-      const a = Math.abs(fn(pts[i - 1], deg)), b = Math.abs(fn(pts[i], deg)), c = Math.abs(fn(pts[i + 1], deg));
+      const a = Math.abs(vals[i - 1]), b = Math.abs(vals[i]), c = Math.abs(vals[i + 1]);
       if (b <= a && b <= c && b < 1e-3) {
         let l = pts[i - 1], r = pts[i + 1];
-        for (let k = 0; k < 100; k++) { // golden-section on |f|
+        for (let k = 0; k < 100; k++) {
           const m1 = l + (r - l) / 3, m2 = r - (r - l) / 3;
           if (Math.abs(fn(m1, deg)) < Math.abs(fn(m2, deg))) r = m2; else l = m1;
         }
@@ -517,6 +650,52 @@
     return roots.sort((a, b) => a - b);
   }
 
+  // All roots (complex too) of a polynomial, coefficients highest power first
+  function polyRoots(coefs) {
+    let c = coefs.slice();
+    while (c.length && Math.abs(c[0]) < 1e-300) c.shift();
+    const n = c.length - 1;
+    if (n < 1) return [];
+    c = c.map((v) => v / c[0]);
+    const mul = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+    const div = (a, b) => { const d = b[0] * b[0] + b[1] * b[1]; return [(a[0] * b[0] + a[1] * b[1]) / d, (a[1] * b[0] - a[0] * b[1]) / d]; };
+    const evalP = (z) => { let r = [1, 0]; for (let i = 1; i <= n; i++) { r = mul(r, z); r[0] += c[i]; } return r; };
+    let zs = Array.from({ length: n }, (_, k) => { const a = 2 * Math.PI * k / n + 0.4; const R = 1 + Math.max(...c.slice(1).map(Math.abs)); return [R * Math.cos(a), R * Math.sin(a)]; });
+    for (let it = 0; it < 500; it++) {
+      let moved = 0;
+      zs = zs.map((z, i) => {
+        let den = [1, 0];
+        zs.forEach((w, j) => { if (j !== i) den = mul(den, [z[0] - w[0], z[1] - w[1]]); });
+        const d = div(evalP(z), den);
+        moved = Math.max(moved, Math.hypot(d[0], d[1]));
+        return [z[0] - d[0], z[1] - d[1]];
+      });
+      if (moved < 1e-15) break;
+    }
+    // polish & clean
+    const cl = (v) => { const r = parseFloat(v.toPrecision(11)); return Math.abs(r) < 1e-10 ? 0 : r; };
+    const out = zs.map(([re, im]) => ({ re: cl(re), im: cl(im) }));
+    out.sort((a, b) => (Math.abs(a.im) > 0) - (Math.abs(b.im) > 0) || a.re - b.re || b.im - a.im);
+    return out;
+  }
+
+  // Simultaneous linear equations: rows of [a1..an, c]
+  function solveLinear(rows) {
+    const n = rows.length, M = rows.map((r) => r.slice());
+    for (let col = 0; col < n; col++) {
+      let piv = col;
+      for (let r = col + 1; r < n; r++) if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
+      if (Math.abs(M[piv][col]) < 1e-12) return null; // no single solution
+      [M[col], M[piv]] = [M[piv], M[col]];
+      for (let r = 0; r < n; r++) {
+        if (r === col) continue;
+        const f = M[r][col] / M[col][col];
+        for (let k = col; k <= n; k++) M[r][k] -= f * M[col][k];
+      }
+    }
+    return M.map((r, i) => { const v = parseFloat((r[n] / r[i]).toPrecision(12)); return Math.abs(v) < 1e-12 ? 0 : v; });
+  }
+
   // ---- Number formatting like the calculator (10 significant digits) -------
   function fmt(v) {
     if (v === undefined || v === null || Number.isNaN(v)) return 'ERROR';
@@ -525,11 +704,16 @@
     const a = Math.abs(v);
     if (a >= 1e10 || a < 1e-9) {
       const [m, e] = v.toExponential(9).split('e');
-      return m.replace(/\.?0+$/, '') + '×10^' + parseInt(e, 10);
+      return m.replace(/\.?0+$/, '').replace('-', '−') + '×10^' + parseInt(e, 10);
     }
     let s = parseFloat(v.toPrecision(10)).toString();
     if (s.includes('e')) s = v.toFixed(10).replace(/\.?0+$/, '');
     return s.replace('-', '−');
+  }
+  function fmtComplex(z) {
+    if (!z.im) return fmt(z.re);
+    const im = Math.abs(z.im) === 1 ? '' : fmt(Math.abs(z.im));
+    return (z.re ? fmt(z.re) + (z.im < 0 ? ' − ' : ' + ') : (z.im < 0 ? '−' : '')) + im + '<i>i</i>';
   }
 
   // Try to show a nice fraction / exact form for results
@@ -539,7 +723,6 @@
       const n = Math.round(v * d);
       if (Math.abs(n / d - v) < 1e-10 * Math.max(1, Math.abs(v))) return (n < 0 ? '−' : '') + Math.abs(n) + '/' + d;
     }
-    // k√m / d forms
     for (let d = 1; d <= 12; d++) for (let m = 2; m <= 99; m++) {
       if (Number.isInteger(Math.sqrt(m))) continue;
       const k = (v * d) / Math.sqrt(m), kr = Math.round(k);
@@ -551,22 +734,91 @@
     return null;
   }
 
+  // ---- Equation mode with coefficient tables (C / R fields) ----------------
+  // C holds the coefficients. Simultaneous: n rows of n+1 numbers. Polynomial: degree+1 numbers.
+  const VARS = ['x', 'y', 'z', 't'];
+  function decodeEquationTable(f, sub) {
+    const out = {};
+    const coefs = f.C ? chunks(f.C, 20).map(decodeNumber20) : null;
+    if (coefs && coefs.every((v) => v !== null)) {
+      const k = coefs.length;
+      const simN = { 6: 2, 12: 3, 20: 4 }[k];
+      if (simN) {
+        const rows = []; for (let r = 0; r < simN; r++) rows.push(coefs.slice(r * (simN + 1), (r + 1) * (simN + 1)));
+        out.system = { n: simN, rows, solution: solveLinear(rows) };
+      } else if (k >= 3 && k <= 5) {
+        out.poly = { coefs, roots: polyRoots(coefs) };
+      }
+    }
+    // the calculator's own results, in case the coefficients are missing
+    if (f.R && /^EQ/.test(f.R)) {
+      const nums = chunks(f.R.slice(3), 20);
+      const vals = [];
+      for (const s of nums) { if (s[0] !== '0') break; vals.push(decodeNumber20(s)); }
+      out.results = vals;
+    }
+    out.subtype = sub;
+    return out;
+  }
+  function polyText(coefs) {
+    const d = coefs.length - 1;
+    let s = '';
+    coefs.forEach((c, i) => {
+      const p = d - i;
+      if (!c) return;
+      const a = Math.abs(c);
+      const num = (a === 1 && p > 0) ? '' : numText(a);
+      const term = num + (p === 0 ? '' : p === 1 ? 'x' : 'x^' + p);
+      s += (c < 0 ? '-' : (s ? '+' : '')) + term;
+    });
+    return (s || '0') + '=0';
+  }
+  function linearText(row) {
+    const n = row.length - 1;
+    let s = '';
+    row.slice(0, n).forEach((c, i) => {
+      if (!c) return;
+      const a = Math.abs(c);
+      s += (c < 0 ? '−' : (s ? '+' : '')) + (a === 1 ? '' : fmt(a)) + `<i>${VARS[i]}</i>`;
+    });
+    return (s || '0') + '=' + fmt(row[n]);
+  }
+
   // ---- Main entry ----------------------------------------------------------
   function decode(text) {
     const f = parseUrl(text);
-    const modeByte = f.M ? parseInt(f.M.slice(0, 2), 16) : null;
+    const modeNib = f.M ? parseInt(f.M[0], 16) : null;
     const out = {
       fields: f,
       modeCode: f.M ? f.M.slice(0, 2) : '?',
-      mode: MODES[modeByte] || ('Unknown mode ' + (f.M ? f.M.slice(0, 2) : '?')),
+      mode: MODES[modeNib] || ('Unknown mode ' + (f.M ? f.M.slice(0, 2) : '?')),
       range: decodeRange(f.P),
       f: f.E !== undefined ? compileExpr(f.E) : null,
       g: f.G !== undefined ? compileExpr(f.G) : null,
+      answer: decodeAnswer(f.Q),
+      // settings: 4th digit of S is the angle unit (4 = degrees, 5 = radians)
+      angle: f.S ? ({ 4: 'deg', 5: 'rad', 6: 'grad' }[f.S[3]] || null) : null,
     };
+    if (out.mode === 'Equation' && (f.C || f.R)) {
+      Object.assign(out, decodeEquationTable(f, f.M ? f.M.slice(2, 4) : ''));
+      if (out.poly) {
+        out.f = compileText(polyText(out.poly.coefs));
+      }
+      if (out.system && out.system.n === 2) { // draw each equation as a line y = (c - a·x) / b
+        const n2t = (v) => (v < 0 ? '(-' + numText(-v) + ')' : numText(v));
+        const line = ([a, b, c]) => (b ? compileText(`(${n2t(c)}-${n2t(a)}x)/${n2t(b)}`) : null);
+        out.f = line(out.system.rows[0]);
+        out.g = line(out.system.rows[1]);
+      }
+    }
     return out;
   }
 
-  const api = { decode, parseUrl, compileExpr, compileText, astToText, astToHtml, decodeNumber9, decodeRange, solve, fmt, niceForm, hexToBytes, TOKENS, TEMPLATES, MODES };
+  const api = {
+    decode, parseUrl, compileExpr, compileText, astToText, astToHtml, decodeNumber9, decodeNumber20, decodeRange,
+    decodeAnswer, solve, polyRoots, solveLinear, linearText, polyText, fmt, fmtComplex, niceForm, hexToBytes,
+    integrate, derivative, TOKENS, TEMPLATES, MODES, VARS,
+  };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.CasioQR = api;
 })(typeof self !== 'undefined' ? self : this);

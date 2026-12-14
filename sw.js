@@ -1,5 +1,5 @@
 // Offline cache: the app keeps working with no internet after the first visit.
-const CACHE = 'classwiz-qr-v4';
+const CACHE = 'classwiz-qr-v5';
 const FILES = ['./', 'index.html', 'decoder.js', 'jsQR.js', 'manifest.json', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE)

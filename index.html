@@ -212,7 +212,7 @@
     <ul class="hist" id="hist"></ul>
   </section>
 
-  <footer id="foot">Version 4 · works offline · nothing is sent anywhere</footer>
+  <footer id="foot">Version 5 · works offline · nothing is sent anywhere</footer>
 </main>
 
 <div id="cam" class="hidden">
@@ -222,7 +222,7 @@
 </div>
 
 <script src="jsQR.js"></script>
-<script src="decoder.js?v=4"></script>
+<script src="decoder.js?v=5"></script>
 <script>
 (() => {
   'use strict';
@@ -389,7 +389,7 @@
       const pad = (x1 - x0) * 0.08; x0 -= pad; x1 += pad;
     } else if (d.f && d.f.isEquation && d.f.fn) {
       const r = C.solve(d.f.fn, deg);
-      if (r.length) { x0 = Math.min(...r); x1 = Math.max(...r); const pad = Math.max(2, (x1 - x0) * 0.5); x0 -= pad; x1 += pad; }
+      if (r.length) { x0 = Math.min(...r); x1 = Math.max(...r); const pad = Math.max(1, (x1 - x0) * 0.35); x0 -= pad; x1 += pad; }
     }
     return fitY(x0, x1);
   }

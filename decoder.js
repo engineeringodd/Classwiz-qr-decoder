@@ -96,7 +96,14 @@
   function decodeNumber20(s) {
     if (s.length < 20) return null;
     if (s[0] === '0') return decodeSci(s.slice(1, 16), s.slice(16, 20));
-    return null; // other types (e.g. 8 = exact root form) not decoded; we recompute instead
+    if (s[0] === '8') { // exact form  ±p/q ± r/s·√t   e.g. 8 001 02 01 0003 01 03 01 06 = 2 − ⅓√3
+      const p = +s.slice(4, 6), q = +s.slice(6, 8), t = +s.slice(8, 12), r = +s.slice(12, 14), d = +s.slice(14, 16);
+      const s1 = +s.slice(16, 18), s2 = +s.slice(18, 20);
+      const a = q && p ? (s1 >= 5 ? -1 : 1) * p / q : 0;
+      const b = d && r ? (s2 >= 5 ? -1 : 1) * r / d * Math.sqrt(t) : 0;
+      return parseFloat((a + b).toPrecision(15));
+    }
+    return null;
   }
   const chunks = (s, w) => { const o = []; for (let i = 0; i + w <= s.length; i += w) o.push(s.slice(i, i + w)); return o; };
 
@@ -752,14 +759,48 @@
     }
     // the calculator's own results, in case the coefficients are missing
     if (f.R && /^EQ/.test(f.R)) {
-      const nums = chunks(f.R.slice(3), 20);
+      const nums = chunks(f.R.slice(3), 20).map(decodeNumber20);
       const vals = [];
-      for (const s of nums) { if (s[0] !== '0') break; vals.push(decodeNumber20(s)); }
+      for (const v of nums) { if (v === null) break; vals.push(v); }
       out.results = vals;
+      // Polynomials: the QR code has no coefficients, only the solutions (as real/imaginary pairs)
+      // followed by the turning points (x, y). Rebuild the equation from those.
+      if (!out.poly && !out.system && !['01', '02', '03'].includes(sub)) {
+        const deg = { '04': 2, '05': 3, '06': 4 }[sub] || { 6: 2, 10: 3, 14: 4 }[vals.length];
+        if (deg && vals.length >= 2 * deg) out.poly = rebuildPoly(vals, deg);
+      }
     }
     out.subtype = sub;
     return out;
   }
+  function rebuildPoly(vals, deg) {
+    const roots = [];
+    for (let i = 0; i < deg; i++) roots.push({ re: vals[2 * i], im: vals[2 * i + 1] });
+    // expand (x - r1)(x - r2)... with complex arithmetic
+    let c = [[1, 0]];
+    for (const r of roots) {
+      const next = Array.from({ length: c.length + 1 }, () => [0, 0]);
+      c.forEach(([re, im], i) => {
+        next[i][0] += re; next[i][1] += im;
+        next[i + 1][0] -= re * r.re - im * r.im; next[i + 1][1] -= re * r.im + im * r.re;
+      });
+      c = next;
+    }
+    const monic = c.map(([re]) => re);
+    const at = (x) => monic.reduce((acc, k) => acc * x + k, 0);
+    // leading number from a turning point (x, y): y = a · monic(x)
+    let a = null;
+    const extra = vals.slice(2 * deg);
+    for (let i = 0; i + 1 < extra.length; i += 2) {
+      const m = at(extra[i]);
+      if (Math.abs(m) > 1e-9) { a = extra[i + 1] / m; break; }
+    }
+    const sorted = roots.slice().sort((p, q) => (Math.abs(p.im) > 0) - (Math.abs(q.im) > 0) || p.re - q.re || q.im - p.im);
+    if (a === null) return { roots: sorted, coefs: null }; // can't tell the leading number
+    const coefs = monic.map((k) => { const v = parseFloat((a * k).toPrecision(10)); return Math.abs(v) < 1e-12 ? 0 : v; });
+    return { coefs, roots: sorted };
+  }
+
   function polyText(coefs) {
     const d = coefs.length - 1;
     let s = '';
@@ -801,7 +842,7 @@
     };
     if (out.mode === 'Equation' && (f.C || f.R)) {
       Object.assign(out, decodeEquationTable(f, f.M ? f.M.slice(2, 4) : ''));
-      if (out.poly) {
+      if (out.poly && out.poly.coefs) {
         out.f = compileText(polyText(out.poly.coefs));
       }
       if (out.system && out.system.n === 2) { // draw each equation as a line y = (c - a·x) / b

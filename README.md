@@ -39,7 +39,7 @@ URL: `http://wes.casio.com/ncal/index.php?q=FIELD+FIELD+...`, each field `LETTER
 | P | table range: start, end, step (9 chars each) |
 | Q | answer shown on screen (type + 23 digits + 4-digit exponent code) |
 | C | Equation mode coefficients (20 chars each) |
-| R | Equation mode results: `EQ` + 1 char + 20-char numbers |
+| R | Equation mode results: `EQ` + 1 char + 20-char numbers. Polynomials: each solution as (real, imaginary), then turning points (x, y); there is no C field, so the app rebuilds the equation from these |
 
 ### Expression bytes
 
@@ -81,6 +81,8 @@ plus 500 if the number is negative.
 - Table range (P): 6 digits + 3-digit code. `100000100`=1, `500000099`=0.5, `100000601`=−10, `000000000`=0.
 - Equation coefficients/results (C, R): `0` + 15 digits + 4-digit code. `02000000000000000100` = 2.
 - Answer (Q): type + 23 digits + 4-digit code. Type `0` = decimal, `2` = fraction (`1A2` = 1/2), `8` = exact root form.
+- Exact root form in C/R (20 chars): `8` + 3 digits + p(2) q(2) + t(4) + r(2) s(2) + sign(2) + sign(2) = ±p/q ± r/s·√t
+  (sign 01 = +, 06 = −). `80010201000301030106` = 2 − ⅓√3.
 
 ## Editing
 

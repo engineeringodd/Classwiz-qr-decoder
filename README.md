@@ -48,6 +48,7 @@ URL: `http://wes.casio.com/ncal/index.php?q=FIELD+FIELD+...`, each field `LETTER
 | 30–39 | 0–9 | 2E | . |
 | 47 | x | 21 | e |
 | 22 | π | 40 | Ans |
+| 20 | i (imaginary) | | |
 | A5 | = | A6 | + |
 | A7 | − | A8 | × |
 | A9 | ÷ | AD | P (nPr) |

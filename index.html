@@ -212,7 +212,7 @@
     <ul class="hist" id="hist"></ul>
   </section>
 
-  <footer id="foot">Version 7 · works offline · nothing is sent anywhere</footer>
+  <footer id="foot">Version 8 · works offline · nothing is sent anywhere</footer>
 </main>
 
 <div id="cam" class="hidden">
@@ -222,7 +222,7 @@
 </div>
 
 <script src="jsQR.js"></script>
-<script src="decoder.js?v=7"></script>
+<script src="decoder.js?v=8"></script>
 <script>
 (() => {
   'use strict';
@@ -342,6 +342,13 @@
       a = roots.length
         ? '<div class="roots">' + roots.map((r, i) => `<span><i>x</i>${roots.length > 1 ? '<sub>' + (i + 1) + '</sub>' : ''} = ${C.fmt(r)}${nice(r)}</span>`).join('') + '</div>'
         : '<div class="roots muted">No real solutions</div>';
+    } else if (f && f.cfn && f.usesI && !f.usesX && !f.isEquation && d.mode !== 'Table') {
+      const z = f.cfn(0, deg);
+      if (!isFinite(z.re) || !isFinite(z.im)) a = '<div class="answer">= ERROR</div>';
+      else {
+        const r = Math.hypot(z.re, z.im), th = Math.atan2(z.im, z.re) * (deg ? 180 / Math.PI : 1);
+        a = `<div class="answer">= ${C.fmtComplex(z)}${z.im ? `<span class="note">= ${C.fmt(r)}∠${C.fmt(th)}${deg ? '°' : ''}  (size and angle)</span>` : ''}</div>`;
+      }
     } else if (f && f.fn && !f.usesX && d.mode !== 'Table') {
       const v = f.fn(0, deg);
       if (!isFinite(v) && d.answer && !d.edited) {
@@ -367,7 +374,7 @@
     }
 
     // graph visible if something depends on x
-    const graphable = [d.f, d.g].some((e) => e && e.fn && (e.usesX || d.mode === 'Table'));
+    const graphable = [d.f, d.g].some((e) => e && e.fn && !e.usesI && (e.usesX || d.mode === 'Table'));
     $('graphCard').classList.toggle('hidden', !graphable);
 
     // raw
@@ -710,6 +717,7 @@
     ['sin', 'sin(', 1], ['cos', 'cos(', 1], ['tan', 'tan(', 1], ['log', 'log(', 1], ['ln', 'ln(', 1], ['Abs', 'abs(', 1],
     ['sin⁻¹', 'sin⁻¹(', 3], ['cos⁻¹', 'cos⁻¹(', 3], ['tan⁻¹', 'tan⁻¹(', 3], ['x⁻¹', '^-1', 2], ['x!', '!', 2], [',', ',', 2],
     ['∫', '∫(', 2], ['d/dx', 'd/dx(', 3], ['Σ', 'Σ(', 2], ['nCr', 'C', 3], ['nPr', 'P', 3], ['∛', '∛(', 2],
+    ['i', 'i', 2], ['Ans', 'Ans', 3],
   ];
   $('keys').innerHTML = KEYS.map(([l, v, f], i) => `<button type="button" data-i="${i}" class="${f & 1 ? 'fnk' : ''} ${f & 2 ? 'xk' : ''}">${l}</button>`).join('') +
     '<button type="button" id="moreKeys" class="fnk" style="flex-basis:100%">More keys ▾</button>';

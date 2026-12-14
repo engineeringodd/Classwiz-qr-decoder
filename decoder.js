@@ -14,6 +14,7 @@
     0x21: { s: 'e', k: 'const', v: Math.E },
     0x22: { s: 'π', k: 'const', v: Math.PI },
     0x40: { s: 'Ans', k: 'ans' },
+    0x20: { s: 'i', k: 'imag' },         // imaginary unit
     0xA5: { s: '=', k: 'eq' },
     0xA6: { s: '+', k: 'op', v: '+' },
     0xA7: { s: '−', k: 'op', v: '-' },
@@ -218,7 +219,7 @@
     let p = 0;
     const peek = () => t[p];
     const isOp = (...ops) => peek() && peek().k === 'op' && ops.includes(peek().v);
-    const startsFactor = (tk) => tk && ['num', 'var', 'const', 'lp', 'fn', 'ans'].includes(tk.k);
+    const startsFactor = (tk) => tk && ['num', 'var', 'const', 'lp', 'fn', 'ans', 'imag'].includes(tk.k);
 
     function expr() {
       let a = term();
@@ -268,6 +269,7 @@
       if (tk.k === 'const') return { num: tk.v, name: tk.s };
       if (tk.k === 'var') return { x: true };
       if (tk.k === 'ans') return { ans: true };
+      if (tk.k === 'imag') return { i: true };
       if (tk.k === 'lp') { const e = expr(); closeParen(); return e; }
       if (tk.k === 'fn') {
         if (tk.noParen) return { fn: tk.v, args: [power()] }; // typed "√2" or "sin x"
@@ -299,6 +301,7 @@
     if (n.num !== undefined) return n.num;
     if (n.x) return x;
     if (n.ans) return NaN; // Ans isn't stored in the QR code
+    if (n.i) return NaN;   // complex: use evalComplex
     if (n.fn) {
       // calculus: the x inside is the "dummy" variable
       if (n.fn === 'integral' || n.fn === 'sum' || n.fn === 'deriv') {
@@ -420,6 +423,63 @@
     return usesWhat(n.a, key) || usesWhat(n.b, key);
   }
 
+  // ---- Complex numbers ([re, im]) -------------------------------------------
+  const cx = {
+    add: (a, b) => [a[0] + b[0], a[1] + b[1]],
+    sub: (a, b) => [a[0] - b[0], a[1] - b[1]],
+    mul: (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]],
+    div: (a, b) => { const d = b[0] * b[0] + b[1] * b[1]; return [(a[0] * b[0] + a[1] * b[1]) / d, (a[1] * b[0] - a[0] * b[1]) / d]; },
+    abs: (a) => Math.hypot(a[0], a[1]),
+    ln: (a) => [Math.log(Math.hypot(a[0], a[1])), Math.atan2(a[1], a[0])],
+    exp: (a) => { const r = Math.exp(a[0]); return [r * Math.cos(a[1]), r * Math.sin(a[1])]; },
+    sqrt: (a) => { const m = Math.hypot(a[0], a[1]); const re = Math.sqrt((m + a[0]) / 2), im = Math.sqrt((m - a[0]) / 2); return [re, a[1] < 0 ? -im : im]; },
+  };
+  function cpow(a, b) {
+    if (b[1] === 0 && Number.isInteger(b[0]) && Math.abs(b[0]) <= 64) { // exact for whole powers
+      let r = [1, 0], base = a, k = Math.abs(b[0]);
+      while (k) { if (k & 1) r = cx.mul(r, base); base = cx.mul(base, base); k >>= 1; }
+      return b[0] < 0 ? cx.div([1, 0], r) : r;
+    }
+    if (a[0] === 0 && a[1] === 0) return [0, 0];
+    return cx.exp(cx.mul(b, cx.ln(a)));
+  }
+  function evalComplex(n, x, deg) {
+    if (!usesWhat(n, 'i')) {
+      // real sub-expression; √ and powers of negatives can still give complex results
+      if (n.fn === 'sqrt') return cx.sqrt([evalAst(n.args[0], x, deg), 0]);
+      return [evalAst(n, x, deg), 0];
+    }
+    if (n.i) return [0, 1];
+    if (n.fn) {
+      const a = n.args.map((m) => evalComplex(m, x, deg));
+      switch (n.fn) {
+        case 'sqrt': return cx.sqrt(a[0]);
+        case 'abs': return [cx.abs(a[0]), 0];
+        case 'ln': return cx.ln(a[0]);
+        case 'log': return a.length > 1 ? cx.div(cx.ln(a[1]), cx.ln(a[0])) : cx.div(cx.ln(a[0]), [Math.LN10, 0]);
+      }
+      if (a.every((z) => Math.abs(z[1]) < 1e-15)) return [evalAst({ fn: n.fn, args: a.map((z) => ({ num: z[0] })) }, x, deg), 0];
+      return [NaN, NaN];
+    }
+    const a = evalComplex(n.a, x, deg);
+    if (n.op === 'neg') return [-a[0], -a[1]];
+    const b = evalComplex(n.b, x, deg);
+    switch (n.op) {
+      case '+': return cx.add(a, b);
+      case '-': return cx.sub(a, b);
+      case '*': return cx.mul(a, b);
+      case '/': return cx.div(a, b);
+      case '^': return cpow(a, b);
+    }
+    if (Math.abs(a[1]) < 1e-15 && Math.abs(b[1]) < 1e-15) return [evalAst({ op: n.op, a: { num: a[0] }, b: { num: b[0] } }, x, deg), 0];
+    return [NaN, NaN];
+  }
+  function cleanComplex([re, im]) {
+    const m = Math.hypot(re, im), tiny = 1e-12 * Math.max(1, m);
+    const c = (v) => (Math.abs(v) < tiny ? 0 : parseFloat(v.toPrecision(12)));
+    return { re: c(re), im: c(im) };
+  }
+
   // ---- Typed text -> tokens ---------------------------------------------------
   // Accepts things like: x^2-3x+2   2sin(x)   √(x)+1   (x+1)/2   abs(x)   pi*x   x²   5!   5C2   ∫(x^2,0,1)
   const TEXT_FNS = [
@@ -465,6 +525,7 @@
       if (c === 'π') out.push({ k: 'const', v: Math.PI, s: 'π' });
       else if (c === 'e' || c === 'E') out.push({ k: 'const', v: Math.E, s: 'e' });
       else if (c === 'x' || c === 'X') out.push({ k: 'var', s: 'x' });
+      else if (c === 'i') out.push({ k: 'imag', s: 'i' });
       else if (c === 'C') out.push({ k: 'op', v: 'C', s: 'C' });
       else if (c === 'P') out.push({ k: 'op', v: 'P', s: 'P' });
       else if (c === '!') out.push({ k: 'fact', s: '!' });
@@ -485,7 +546,7 @@
   // ---- AST -> text (editable) and AST -> HTML (pretty) ---------------------
   function prec(n) {
     if (n.num !== undefined) return n.num < 0 ? 4 : 6;
-    if (n.x || n.fn || n.ans) return 6;
+    if (n.x || n.fn || n.ans || n.i) return 6;
     switch (n.op) {
       case '+': case '-': return 1;
       case '*': return n.implicit ? 3 : 2;
@@ -514,6 +575,7 @@
     }
     if (n.x) return H ? '<i>x</i>' : 'x';
     if (n.ans) return 'Ans';
+    if (n.i) return H ? '<i>i</i>' : 'i';
     if (n.fn) {
       const a = n.args.map(sub);
       switch (n.fn) {
@@ -574,6 +636,8 @@
     } else res.ast = parseTokens(toks);
     res.usesX = usesWhat(res.ast, 'x');
     res.usesAns = usesWhat(res.ast, 'ans');
+    res.usesI = usesWhat(res.ast, 'i');
+    res.cfn = (x, deg) => cleanComplex(evalComplex(res.ast, x, deg));
     res.fn = (x, deg) => evalAst(res.ast, x, deg);
     const pr = (m) => (res.isEquation ? m(res.lhsAst) + '=' + m(res.rhsAst) : m(res.ast));
     res.text = pr(astToText);

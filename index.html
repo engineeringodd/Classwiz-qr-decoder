@@ -212,7 +212,7 @@
     <ul class="hist" id="hist"></ul>
   </section>
 
-  <footer id="foot">Version 6 · works offline · nothing is sent anywhere</footer>
+  <footer id="foot">Version 7 · works offline · nothing is sent anywhere</footer>
 </main>
 
 <div id="cam" class="hidden">
@@ -222,7 +222,7 @@
 </div>
 
 <script src="jsQR.js"></script>
-<script src="decoder.js?v=6"></script>
+<script src="decoder.js?v=7"></script>
 <script>
 (() => {
   'use strict';
@@ -413,6 +413,10 @@
     if (d.mode === 'Table' && d.range && d.range.end > d.range.start) {
       x0 = d.range.start; x1 = d.range.end;
       const pad = (x1 - x0) * 0.08; x0 -= pad; x1 += pad;
+    } else if (d.poly && d.poly.roots && d.poly.roots.length && !d.edited) {
+      const re = d.poly.roots.map((z) => z.re), im = Math.max(...d.poly.roots.map((z) => Math.abs(z.im)));
+      x0 = Math.min(...re); x1 = Math.max(...re);
+      const pad = Math.max(1.5, im * 1.2, (x1 - x0) * 0.35); x0 -= pad; x1 += pad;
     } else if (d.f && d.f.isEquation && d.f.fn) {
       const r = C.solve(d.f.fn, deg);
       if (r.length) { x0 = Math.min(...r); x1 = Math.max(...r); const pad = Math.max(1, (x1 - x0) * 0.35); x0 -= pad; x1 += pad; }

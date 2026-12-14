@@ -788,12 +788,17 @@
     }
     const monic = c.map(([re]) => re);
     const at = (x) => monic.reduce((acc, k) => acc * x + k, 0);
-    // leading number from a turning point (x, y): y = a · monic(x)
+    // leading number from a turning point (x, y): y = a · monic(x).
+    // Turning points come either as plain x, y (cubic) or as (x, 0), (y, 0) pairs (quadratic).
     let a = null;
     const extra = vals.slice(2 * deg);
-    for (let i = 0; i + 1 < extra.length; i += 2) {
-      const m = at(extra[i]);
-      if (Math.abs(m) > 1e-9) { a = extra[i + 1] / m; break; }
+    const layouts = [extra, extra.filter((_, i) => i % 2 === 0)];
+    for (const ex of layouts) {
+      for (let i = 0; i + 1 < ex.length && a === null; i += 2) {
+        const m = at(ex[i]), cand = ex[i + 1] / m;
+        if (Math.abs(m) > 1e-9 && isFinite(cand) && Math.abs(cand) > 1e-12) a = cand;
+      }
+      if (a !== null) break;
     }
     const sorted = roots.slice().sort((p, q) => (Math.abs(p.im) > 0) - (Math.abs(q.im) > 0) || p.re - q.re || q.im - p.im);
     if (a === null) return { roots: sorted, coefs: null }; // can't tell the leading number

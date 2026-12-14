@@ -32,7 +32,7 @@ URL: `http://wes.casio.com/ncal/index.php?q=FIELD+FIELD+...`, each field `LETTER
 |---|---|
 | I | model/version (`005A`) |
 | U | calculator ID |
-| M | mode: first hex digit `C` Calculate, `8` Table, `4` Equation (then 2 digits of sub-type) |
+| M | mode: first hex digit `C` Calculate, `8` Table, `4` Equation. Equation sub-type (next 2 digits): `01` simultaneous (2 unknowns), `04` quadratic, `05` cubic, `06` quartic, `08` solver |
 | S | settings; 4th digit = angle unit (`4` degrees, `5` radians); last 4 hex = checksum |
 | E | expression / f(x) |
 | G | g(x) (Table mode) |

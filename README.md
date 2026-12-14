@@ -44,3 +44,9 @@ Templates: one-box templates are `CODE 1A … 1B`; multi-box are `CODE 1D 1A …
 
 9 characters: 6 mantissa digits (d.ddddd), then a 3-digit exponent code =
 100 + exponent, plus 500 if negative. `100000100`=1, `500000099`=0.5, `100000601`=−10, `000000000`=0.
+
+## Editing
+
+Tap **Edit** on any result (or **Type your own function**) to change f(x), g(x), the table range,
+or the mode. Typed expressions use: `x^2`, `2x`, `sin(x)`, `√(x)`, `∛(x)`, `root(n,x)`, `abs(x)`,
+`log(x)`, `ln(x)`, `π`/`pi`, `e`, `×`/`*`, `÷`/`/`, `-`, and `=` in Equation mode.

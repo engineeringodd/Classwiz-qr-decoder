@@ -174,6 +174,7 @@
         let s = '';
         while (i < toks.length && toks[i].k === 'digit') s += toks[i++].s;
         i--;
+        if ((s.match(/\./g) || []).length > 1 || s === '.') throw new Error('Bad number "' + s + '"');
         t.push({ k: 'num', v: parseFloat(s) });
       } else t.push(toks[i]);
     }
@@ -197,7 +198,7 @@
     }
     function implicit() {
       let a = unary();
-      while (startsFactor(peek())) a = { op: '*', a, b: unary() };
+      while (startsFactor(peek())) a = { op: '*', a, b: unary(), implicit: true };
       return a;
     }
     function unary() {
@@ -206,7 +207,14 @@
     }
     function power() {
       let a = primary();
-      while (peek() && peek().k === 'op' && peek().v === '^') { p++; a = { op: '^', a, b: primary() }; }
+      while (peek() && peek().k === 'op' && peek().v === '^') {
+        p++;
+        let neg = false;
+        while (peek() && peek().k === 'neg') { p++; neg = !neg; } // allow x^-1
+        let b = primary();
+        if (neg) b = { op: 'neg', a: b };
+        a = { op: '^', a, b };
+      }
       return a;
     }
     function closeParen() { if (peek() && peek().k === 'rp') p++; } // Casio lets you omit trailing ")"
@@ -214,19 +222,23 @@
       const tk = t[p++];
       if (!tk) throw new Error('Expression ends too early');
       if (tk.k === 'num') return { num: tk.v };
-      if (tk.k === 'const') return { num: tk.v };
+      if (tk.k === 'const') return { num: tk.v, name: tk.s };
       if (tk.k === 'var') return { x: true };
       if (tk.k === 'lp') { const e = expr(); closeParen(); return e; }
       if (tk.k === 'fn') {
+        if (tk.noParen) return { fn: tk.v, args: [power()] }; // typed "√2" or "sin x"
         const args = [expr()];
         while (peek() && peek().k === 'comma') { p++; args.push(expr()); }
         closeParen();
         return { fn: tk.v, args };
       }
+      if (tk.k === 'rp') throw new Error('Unexpected ")"');
+      if (tk.k === 'op') throw new Error('Missing something before "' + ({ '*': '×', '/': '÷', '-': '−' }[tk.v] || tk.v) + '"');
       throw new Error('Unexpected "' + (tk.s || tk.k) + '"');
     }
+    if (!t.length) throw new Error('Empty expression');
     const ast = expr();
-    if (p < t.length) throw new Error('Unexpected "' + (t[p].s || t[p].k) + '"');
+    if (p < t.length) throw new Error(t[p].k === 'rp' ? 'Too many ")"' : 'Unexpected "' + (t[p].s || t[p].k) + '"');
     return ast;
   }
 
@@ -248,6 +260,7 @@
         case 'sqrt': return Math.sqrt(a[0]);
         case 'abs': return Math.abs(a[0]);
         case 'root': return nthRoot(a[1], a[0]);
+        case 'cbrt': return nthRoot(a[0], 3);
       }
       return NaN;
     }
@@ -301,8 +314,163 @@
       }
       res.usesX = usesX(res.ast);
       res.fn = (x, deg) => evalAst(res.ast, x, deg);
+      res.text = res.isEquation ? astToText(res.lhsAst) + '=' + astToText(res.rhsAst) : astToText(res.ast);
     } catch (e) {
       res.error = e.message;
+      res.text = '';
+    }
+    if (!bytes.length) { res.empty = true; delete res.error; }
+    return res;
+  }
+
+
+  // ---- Typed text -> tokens ---------------------------------------------------
+  // Accepts things like: x^2-3x+2   2sin(x)   √(x)+1   (x+1)/2   abs(x)   pi*x   x²
+  const TEXT_FNS = [
+    ['sqrt', 'sqrt'], ['cbrt', 'cbrt'], ['root', 'root'], ['abs', 'abs'],
+    ['sin', 'sin'], ['cos', 'cos'], ['tan', 'tan'], ['log', 'log'], ['ln', 'ln'],
+    ['√', 'sqrt'], ['∛', 'cbrt'],
+  ];
+  function tokenizeText(str) {
+    const s = String(str).replace(/²/g, '^2').replace(/³/g, '^3');
+    const out = [];
+    let i = 0;
+    const prevAllowsNeg = () => {
+      const pr = out[out.length - 1];
+      return !pr || ['op', 'lp', 'comma', 'eq', 'neg'].includes(pr.k) || (pr.k === 'fn' && !pr.noParen);
+    };
+    while (i < s.length) {
+      const c = s[i];
+      if (/\s/.test(c)) { i++; continue; }
+      if (/[0-9.]/.test(c)) {
+        let j = i; while (j < s.length && /[0-9.]/.test(s[j])) j++;
+        for (const ch of s.slice(i, j)) out.push({ k: 'digit', s: ch });
+        i = j; continue;
+      }
+      const low = s.slice(i).toLowerCase();
+      const fm = TEXT_FNS.find(([n]) => low.startsWith(n));
+      if (fm) {
+        i += fm[0].length;
+        let j = i; while (s[j] === ' ') j++;
+        if (s[j] === '(') { i = j + 1; out.push({ k: 'fn', v: fm[1], s: fm[0] }); }
+        else {
+          if (fm[1] === 'root') throw new Error('Write root(n, x), e.g. root(4, x)');
+          out.push({ k: 'fn', v: fm[1], s: fm[0], noParen: true });
+        }
+        continue;
+      }
+      if (low.startsWith('pi')) { out.push({ k: 'const', v: Math.PI, s: 'π' }); i += 2; continue; }
+      i++;
+      if (c === 'π') out.push({ k: 'const', v: Math.PI, s: 'π' });
+      else if (c === 'e' || c === 'E') out.push({ k: 'const', v: Math.E, s: 'e' });
+      else if (c === 'x' || c === 'X') out.push({ k: 'var', s: 'x' });
+      else if (c === '+') out.push({ k: 'op', v: '+', s: '+' });
+      else if (c === '-' || c === '−' || c === '–') out.push(prevAllowsNeg() ? { k: 'neg', s: '−' } : { k: 'op', v: '-', s: '−' });
+      else if (c === '*' || c === '×' || c === '·') out.push({ k: 'op', v: '*', s: '×' });
+      else if (c === '/' || c === '÷') out.push({ k: 'op', v: '/', s: '÷' });
+      else if (c === '^') out.push({ k: 'op', v: '^', s: '^' });
+      else if (c === '(' || c === '[') out.push({ k: 'lp', s: '(' });
+      else if (c === ')' || c === ']') out.push({ k: 'rp', s: ')' });
+      else if (c === ',') out.push({ k: 'comma', s: ',' });
+      else if (c === '=') out.push({ k: 'eq', s: '=' });
+      else throw new Error('I don\'t understand "' + c + '"');
+    }
+    return out;
+  }
+
+  // ---- AST -> text (editable) and AST -> HTML (pretty) ---------------------
+  function prec(n) {
+    if (n.num !== undefined) return n.num < 0 ? 4 : 6;
+    if (n.x || n.fn) return 6;
+    switch (n.op) {
+      case '+': case '-': return 1;
+      case '*': return n.implicit ? 3 : 2;
+      case '/': return 2;
+      case 'neg': return 4;
+      case '^': return 5;
+    }
+    return 6;
+  }
+  const numText = (v) => {
+    let s = parseFloat(v.toPrecision(12)).toString();
+    if (/e/.test(s)) { const [m, e] = s.split('e'); s = m + '*10^(' + parseInt(e, 10) + ')'; }
+    return s;
+  };
+  function printAst(n, H) {
+    const P = (s) => '(' + s + ')';
+    const sub = (m) => printAst(m, H);
+    const wrap = (m, cond) => (cond ? P(sub(m)) : sub(m));
+    if (n.num !== undefined) {
+      if (n.name) return n.name;
+      const t = numText(Math.abs(n.num));
+      return n.num < 0 ? (H ? '−' : '-') + t : t;
+    }
+    if (n.x) return H ? '<i>x</i>' : 'x';
+    if (n.fn) {
+      const a = n.args.map(sub);
+      if (n.fn === 'sqrt') return H ? `√<span class="ov">${a[0]}</span>` : `√(${a[0]})`;
+      if (n.fn === 'cbrt') return H ? `<sup class="idx">3</sup>√<span class="ov">${a[0]}</span>` : `∛(${a[0]})`;
+      if (n.fn === 'root') {
+        if (!H && printAst(n.args[0], false) === '3') return `∛(${a[1]})`;
+        return H ? `<sup class="idx">${a[0]}</sup>√<span class="ov">${a[1]}</span>` : `root(${a[0]},${a[1]})`;
+      }
+      if (n.fn === 'abs') return H ? `|${a[0]}|` : `abs(${a[0]})`;
+      return n.fn + '(' + a.join(',') + ')';
+    }
+    const pa = n.a ? prec(n.a) : 6, pb = n.b ? prec(n.b) : 6;
+    const isNeg = (m) => m.op === 'neg' || (m.num !== undefined && m.num < 0);
+    switch (n.op) {
+      case '+': return sub(n.a) + '+' + wrap(n.b, isNeg(n.b));
+      case '-': return sub(n.a) + (H ? '−' : '-') + wrap(n.b, pb <= 1 || isNeg(n.b));
+      case '*': {
+        if (n.implicit) {
+          const L = wrap(n.a, pa < 3);
+          let needR = pb <= 3 || isNeg(n.b);
+          // keep "2" next to "3" from turning into "23"
+          if (!needR && /[0-9.]$/.test(printAst(n.a, false)) && /^[0-9.]/.test(printAst(n.b, false))) needR = true;
+          return L + wrap(n.b, needR);
+        }
+        return wrap(n.a, pa < 2) + '×' + wrap(n.b, pb <= 2 && !(n.b.op === '*' && n.b.implicit) || isNeg(n.b));
+      }
+      case '/':
+        if (H) return `<span class="frac"><span>${sub(n.a)}</span><span>${sub(n.b)}</span></span>`;
+        return wrap(n.a, pa < 2) + '/' + wrap(n.b, pb <= 4);
+      case 'neg': return (H ? '−' : '-') + wrap(n.a, pa < 3 || n.a.op === 'neg');
+      case '^': {
+        const base = wrap(n.a, pa < 6);
+        if (H) return base + '<sup>' + sub(n.b) + '</sup>';
+        const simple = (n.b.num !== undefined && n.b.num >= 0) || n.b.x || (n.b.num !== undefined && n.b.name);
+        return base + '^' + (simple ? sub(n.b) : P(sub(n.b)));
+      }
+    }
+    return '?';
+  }
+  const astToText = (n) => printAst(n, false);
+  const astToHtml = (n) => printAst(n, true);
+
+  function finishCompiled(res, toks) {
+    const eqAt = toks.findIndex((tk) => tk.k === 'eq');
+    if (eqAt >= 0) {
+      if (toks.slice(eqAt + 1).some((tk) => tk.k === 'eq')) throw new Error('Only one "=" allowed');
+      const l = parseTokens(toks.slice(0, eqAt)), r = parseTokens(toks.slice(eqAt + 1));
+      res.isEquation = true; res.lhsAst = l; res.rhsAst = r;
+      res.ast = { op: '-', a: l, b: r };
+    } else res.ast = parseTokens(toks);
+    res.usesX = usesX(res.ast);
+    res.fn = (x, deg) => evalAst(res.ast, x, deg);
+    return res;
+  }
+
+  // Compile something the user typed
+  function compileText(str) {
+    const res = { text: String(str || ''), unknown: [] };
+    if (!res.text.trim()) { res.empty = true; res.html = ''; return res; }
+    try {
+      finishCompiled(res, tokenizeText(res.text));
+      res.html = res.isEquation ? astToHtml(res.lhsAst) + '=' + astToHtml(res.rhsAst) : astToHtml(res.ast);
+    } catch (e) {
+      res.error = e.message; res.html = '';
+      delete res.fn; delete res.ast;
     }
     return res;
   }
@@ -398,7 +566,7 @@
     return out;
   }
 
-  const api = { decode, parseUrl, compileExpr, decodeNumber9, decodeRange, solve, fmt, niceForm, hexToBytes, TOKENS, TEMPLATES, MODES };
+  const api = { decode, parseUrl, compileExpr, compileText, astToText, astToHtml, decodeNumber9, decodeRange, solve, fmt, niceForm, hexToBytes, TOKENS, TEMPLATES, MODES };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.CasioQR = api;
 })(typeof self !== 'undefined' ? self : this);

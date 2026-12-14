@@ -91,6 +91,30 @@
   details summary { cursor: pointer; color: var(--muted); font-size: 14px; }
   .raw { font: 12px/1.5 ui-monospace, monospace; word-break: break-all; color: var(--muted); }
   .raw b { color: var(--text); }
+  /* editor */
+  .head { display: flex; align-items: center; gap: 10px; }
+  .head .mode { margin: 0; }
+  .head .sp { flex: 1; }
+  .fld { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+  .fld .lbl { font-weight: 600; font-size: 15px; white-space: nowrap; min-width: 52px; }
+  .fld input, .rng input { flex: 1; min-width: 0; background: #0b1218; color: var(--text); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 12px; font: 17px/1.3 ui-monospace, Menlo, Consolas, monospace; }
+  .fld input:focus, .rng input:focus { outline: none; border-color: var(--accent); }
+  .fld input.bad, .rng input.bad { border-color: var(--bad); }
+  .ferr { color: var(--bad); font-size: 13px; min-height: 0; margin: 4px 0 0 60px; }
+  .ferr:empty { display: none; }
+  .rng { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+  .rng label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .rng input { width: 100%; font-size: 17px; }
+  .keys { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 12px; }
+  .keys button { flex: 1 0 calc(16.66% - 6px); min-height: 42px; padding: 4px 2px; font-size: 16px; font-weight: 500;
+    font-family: "Cambria Math", "Times New Roman", serif; background: #222f3d; }
+  .keys button.fnk { font-family: system-ui, sans-serif; font-size: 14px; }
+  .modes { margin-top: 12px; display: flex; }
+  .modes button { flex: 1; }
+  .hint { font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+  .hint code { background: #0b1218; padding: 1px 5px; border-radius: 5px; color: var(--text); }
+  .edited { font-size: 12px; color: var(--g); font-weight: 600; }
   footer { text-align: center; color: var(--muted); font-size: 12px; padding: 8px 0 24px; }
 </style>
 </head>
@@ -103,6 +127,7 @@
       <button class="primary" id="btnCam">📷 Scan with camera</button>
       <button id="btnPhoto">🖼️ Scan a photo</button>
     </div>
+    <div class="row" style="margin-top:10px"><button id="btnNew">✏️ Type your own function</button></div>
     <input type="file" id="photo" accept="image/*" class="hidden">
     <details style="margin-top:12px">
       <summary>Or paste the QR code text</summary>
@@ -114,8 +139,36 @@
 
   <div id="result" class="hidden">
     <section class="card">
-      <span class="mode" id="modeTag"></span>
+      <div class="head">
+        <span class="mode" id="modeTag"></span><span class="edited hidden" id="editedTag">edited</span>
+        <span class="sp"></span>
+        <button class="small" id="btnEdit">✏️ Edit</button>
+      </div>
       <div id="exprs"></div>
+      <div id="editor" class="hidden">
+        <div class="seg modes" id="modeSeg">
+          <button data-m="Table">Table</button><button data-m="Equation">Equation</button><button data-m="Calculate">Calculate</button>
+        </div>
+        <label class="fld"><span class="lbl fcol" id="fLbl">f(x) =</span>
+          <input id="inF" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></label>
+        <div class="ferr" id="errF"></div>
+        <div id="gRow">
+          <label class="fld"><span class="lbl gcol">g(x) =</span>
+            <input id="inG" placeholder="optional" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></label>
+          <div class="ferr" id="errG"></div>
+        </div>
+        <div id="rngRow">
+          <div class="rng">
+            <label>Start<input id="inS" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></label>
+            <label>End<input id="inE" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></label>
+            <label>Step<input id="inSt" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></label>
+          </div>
+          <div class="ferr" id="errR" style="margin-left:0"></div>
+        </div>
+        <div class="keys" id="keys"></div>
+        <div class="row"><button class="primary" id="btnDone">Done</button></div>
+        <p class="hint" id="hint"></p>
+      </div>
       <div id="answer"></div>
       <div id="warn" class="err muted"></div>
     </section>
@@ -174,11 +227,32 @@
   let deg = true;                // angle unit
   let view = null;               // {x0,x1,y0,y1}
   let tracePt = null;
+  let editing = false;
 
   // ---------- decoding & rendering ----------
+  // A history entry is either a QR text or a JSON string for something typed/edited
+  function decodeAny(text) {
+    if (String(text).trim().startsWith('{')) return fromCustom(JSON.parse(text));
+    return C.decode(text);
+  }
+  function fromCustom(o) {
+    const d = { fields: {}, mode: o.mode, custom: true, edited: true };
+    d.f = C.compileText(o.mode === 'Equation' ? eqText(o.f) : o.f);
+    if (o.mode === 'Equation') d.f.text = o.f;
+    d.g = o.mode === 'Table' && o.g ? C.compileText(o.g) : null;
+    d.range = o.r ? { start: o.r[0], end: o.r[1], step: o.r[2] } : null;
+    return d;
+  }
+  const eqText = (t) => (t.trim() && !t.includes('=') ? t + '=0' : t);
+  function toCustom(d) {
+    return JSON.stringify({ c: 1, mode: d.mode, f: d.f ? d.f.text : '', g: d.g && !d.g.empty ? d.g.text : '',
+      r: d.range ? [d.range.start, d.range.end, d.range.step] : null });
+  }
+
   function show(text, save = true) {
     let d;
-    try { d = C.decode(text); }
+    editing = false;
+    try { d = decodeAny(text); }
     catch (e) { $('msg').innerHTML = '<span class="err">' + e.message + '</span>'; return; }
     $('msg').textContent = '';
     current = d; tracePt = null;
@@ -193,9 +267,13 @@
     const d = current;
     $('result').classList.remove('hidden');
     $('modeTag').textContent = d.mode + ' mode';
+    $('editedTag').classList.toggle('hidden', !d.edited);
+    $('exprs').classList.toggle('hidden', editing);
+    $('editor').classList.toggle('hidden', !editing);
+    $('btnEdit').classList.toggle('hidden', editing);
     let h = '';
-    if (d.f) h += `<div class="expr"><span class="lbl fcol">${d.mode === 'Table' ? 'f(x) =' : ''}</span>${d.f.html || '<span class="muted">(empty)</span>'}</div>`;
-    if (d.g) h += `<div class="expr"><span class="lbl gcol">g(x) =</span>${d.g.html || '<span class="muted">(empty)</span>'}</div>`;
+    if (d.f && !d.f.empty) h += `<div class="expr"><span class="lbl fcol">${d.mode === 'Table' ? 'f(x) =' : ''}</span>${d.f.html || '<span class="muted">(empty)</span>'}</div>`;
+    if (d.g && !d.g.empty) h += `<div class="expr"><span class="lbl gcol">g(x) =</span>${d.g.html || '<span class="muted">(empty)</span>'}</div>`;
     $('exprs').innerHTML = h;
 
     // warnings about unknown keys
@@ -203,7 +281,7 @@
     const errs = [d.f && d.f.error, d.g && d.g.error].filter(Boolean);
     let w = '';
     if (unk.length) w += 'This uses key(s) the app doesn\'t know yet: ' + unk.map((c) => c.toString(16).toUpperCase().padStart(2, '0')).join(', ') + '. ';
-    if (errs.length && !unk.length) w += 'Could not understand the expression: ' + errs.join('; ');
+    if (errs.length && !unk.length && !editing) w += 'Could not understand the expression: ' + errs.join('; ');
     $('warn').textContent = w;
 
     // answer
@@ -225,9 +303,10 @@
     $('tableCard').classList.toggle('hidden', !rows);
     if (rows) {
       $('tableTitle').textContent = d.range ? `Table  (${C.fmt(d.range.start)} to ${C.fmt(d.range.end)}, step ${C.fmt(d.range.step)})` : 'Table';
-      let t = '<tr><th></th><th>x</th>' + (d.f ? '<th class="fcol">f(x)</th>' : '') + (d.g ? '<th class="gcol">g(x)</th>' : '') + '</tr>';
+      const hf = d.f && !d.f.empty, hg = d.g && !d.g.empty;
+      let t = '<tr><th></th><th>x</th>' + (hf ? '<th class="fcol">f(x)</th>' : '') + (hg ? '<th class="gcol">g(x)</th>' : '') + '</tr>';
       rows.forEach((r, i) => {
-        t += `<tr><td>${i + 1}</td><td>${C.fmt(r.x)}</td>` + (d.f ? `<td>${r.f}</td>` : '') + (d.g ? `<td>${r.g}</td>` : '') + '</tr>';
+        t += `<tr><td>${i + 1}</td><td>${C.fmt(r.x)}</td>` + (hf ? `<td>${r.f}</td>` : '') + (hg ? `<td>${r.g}</td>` : '') + '</tr>';
       });
       $('table').innerHTML = t;
     }
@@ -237,6 +316,7 @@
     $('graphCard').classList.toggle('hidden', !graphable);
 
     // raw
+    $('raw').closest('.card').classList.toggle('hidden', !Object.keys(d.fields).length);
     $('raw').innerHTML = Object.entries(d.fields).map(([k, v]) => `<b>${k}</b>-${v}`).join('<br>');
   }
 
@@ -248,11 +328,8 @@
 
   function tableRows() {
     const d = current;
-    let r = d.range;
-    if (!r) {
-      if (d.mode !== 'Table') return null;
-      r = { start: 1, end: 5, step: 1 };
-    }
+    if (d.mode !== 'Table') return null;
+    const r = d.range || { start: 1, end: 5, step: 1 };
     if (!(r.step > 0) || !isFinite(r.start) || !isFinite(r.end)) return null;
     const n = Math.floor((r.end - r.start) / r.step + 1e-9) + 1;
     if (n <= 0) return null;
@@ -274,7 +351,7 @@
   function autoView() {
     const d = current;
     let x0 = -10, x1 = 10;
-    if (d.range && d.range.end > d.range.start) {
+    if (d.mode === 'Table' && d.range && d.range.end > d.range.start) {
       x0 = d.range.start; x1 = d.range.end;
       const pad = (x1 - x0) * 0.08; x0 -= pad; x1 += pad;
     } else if (d.f && d.f.isEquation && d.f.fn) {
@@ -555,6 +632,124 @@
 
   $('btnDecode').onclick = () => show($('paste').value);
 
+  // ---------- editing ----------
+  const KEYS = [
+    ['x', 'x'], ['x²', '^2'], ['^', '^'], ['(', '('], [')', ')'], ['√', '√('],
+    ['π', 'π'], ['e', 'e'], ['×', '×'], ['÷', '÷'], ['−', '-'], ['=', '='],
+    ['sin', 'sin(', 1], ['cos', 'cos(', 1], ['tan', 'tan(', 1], ['log', 'log(', 1], ['ln', 'ln(', 1], ['Abs', 'abs(', 1],
+  ];
+  $('keys').innerHTML = KEYS.map(([l, v, f], i) => `<button type="button" data-i="${i}" class="${f ? 'fnk' : ''}">${l}</button>`).join('');
+  let activeInput = null;
+  ['inF', 'inG', 'inS', 'inE', 'inSt'].forEach((id) => {
+    const el = $(id);
+    el.addEventListener('focus', () => { activeInput = el; });
+    el.addEventListener('input', scheduleApply);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') el.blur(); });
+  });
+  $('keys').addEventListener('pointerdown', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    e.preventDefault(); // keep the keyboard open
+    const ins = KEYS[+b.dataset.i][1];
+    const el = activeInput || $('inF');
+    const s0 = el.selectionStart ?? el.value.length, s1 = el.selectionEnd ?? s0;
+    el.value = el.value.slice(0, s0) + ins + el.value.slice(s1);
+    el.focus();
+    el.setSelectionRange(s0 + ins.length, s0 + ins.length);
+    applyEdits();
+  });
+
+  let applyTimer = null;
+  function scheduleApply() { clearTimeout(applyTimer); applyTimer = setTimeout(applyEdits, 120); }
+
+  const plain = (v) => String(parseFloat(Number(v).toPrecision(10)));
+  function startEdit(focus) {
+    const d = current;
+    editing = true;
+    $('inF').value = d.f ? (d.f.text || '') : '';
+    $('inG').value = d.g && !d.g.empty ? d.g.text : '';
+    const r = d.range || { start: 1, end: 5, step: 1 };
+    $('inS').value = plain(r.start); $('inE').value = plain(r.end); $('inSt').value = plain(r.step);
+    setModeUi();
+    render(); view = autoView(); drawGraph();
+    if (focus) setTimeout(() => { $('inF').focus(); const n = $('inF').value.length; $('inF').setSelectionRange(n, n); }, 50);
+  }
+  function setModeUi() {
+    const m = current.mode;
+    [...$('modeSeg').children].forEach((b) => b.classList.toggle('on', b.dataset.m === m));
+    $('fLbl').textContent = m === 'Table' ? 'f(x) =' : m === 'Equation' ? 'Solve' : 'Calc';
+    $('inF').placeholder = m === 'Table' ? 'e.g. x^2-3x+2' : m === 'Equation' ? 'e.g. x^2-3x+2=0' : 'e.g. 2×sin(30)+√(2)';
+    $('gRow').classList.toggle('hidden', m !== 'Table');
+    $('rngRow').classList.toggle('hidden', m !== 'Table');
+    $('hint').innerHTML = m === 'Equation'
+      ? 'Type an equation with <code>=</code>, or just the left side (it means "= 0").'
+      : 'Examples: <code>x^2</code> <code>2x+1</code> <code>sin(x)</code> <code>√(x)</code> <code>(x+1)/2</code> <code>abs(x)</code> <code>root(4,x)</code>';
+  }
+  $('modeSeg').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    current.mode = b.dataset.m;
+    setModeUi(); applyEdits();
+  };
+
+  function readNumber(el) {
+    const c = C.compileText(el.value);
+    if (c.empty) return { err: 'empty' };
+    if (c.error || !c.fn || c.usesX || c.isEquation) return { err: 'not a number' };
+    const v = c.fn(0, deg);
+    return isFinite(v) ? { v: parseFloat(v.toPrecision(12)) } : { err: 'not a number' };
+  }
+
+  function applyEdits() {
+    clearTimeout(applyTimer);
+    if (!editing || !current) return;
+    const d = current, m = d.mode;
+    const ft = $('inF').value;
+    let f = C.compileText(m === 'Equation' ? eqText(ft) : ft);
+    f.text = ft;
+    if (m !== 'Equation' && f.isEquation) { f = { text: ft, error: '"=" only works in Equation mode', html: '', unknown: [] }; }
+    $('errF').textContent = f.error || '';
+    $('inF').classList.toggle('bad', !!f.error);
+    d.f = f;
+
+    if (m === 'Table') {
+      const g = C.compileText($('inG').value);
+      if (g.isEquation) { g.error = 'No "=" here'; delete g.fn; }
+      $('errG').textContent = g.error || '';
+      $('inG').classList.toggle('bad', !!g.error);
+      d.g = g.empty ? null : g;
+
+      const s = readNumber($('inS')), e = readNumber($('inE')), st = readNumber($('inSt'));
+      [['inS', s], ['inE', e], ['inSt', st]].forEach(([id, r]) => $(id).classList.toggle('bad', !!r.err));
+      let err = '';
+      if (s.err || e.err || st.err) err = 'Start, End and Step must be numbers (you can use things like -5, 0.5, pi/2).';
+      else if (st.v <= 0) err = 'Step must be more than 0.';
+      else if (e.v < s.v) err = 'End must be bigger than Start.';
+      else if ((e.v - s.v) / st.v > 1000) err = 'That makes over 1000 rows — use a bigger Step.';
+      $('errR').textContent = err;
+      if (!err) d.range = { start: s.v, end: e.v, step: st.v };
+    } else d.g = null;
+
+    d.edited = true;
+    tracePt = null;
+    render();
+    view = autoView();
+    drawGraph();
+  }
+
+  $('btnEdit').onclick = () => startEdit(true);
+  $('btnDone').onclick = () => {
+    applyEdits();
+    editing = false;
+    if (current.f && current.f.fn) addHistory(toCustom(current));
+    render(); drawGraph();
+  };
+  $('btnNew').onclick = () => {
+    current = fromCustom({ mode: 'Table', f: 'x^2', g: '', r: [-5, 5, 1] });
+    current.edited = false;
+    startEdit(true);
+    view = autoView(); drawGraph();
+    $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   // ---------- history ----------
   const HKEY = 'classwiz-qr-history';
   const loadHist = () => { try { return JSON.parse(localStorage.getItem(HKEY)) || []; } catch (e) { return []; } };
@@ -568,8 +763,9 @@
     const h = loadHist();
     $('histCard').classList.toggle('hidden', !h.length);
     $('hist').innerHTML = h.map((t, i) => {
-      let d; try { d = C.decode(t); } catch (e) { return ''; }
-      return `<li data-i="${i}"><span class="m">${d.mode}</span><span class="expr">${d.f ? d.f.html : ''}${d.g ? ' <span class="muted">;</span> ' + d.g.html : ''}</span></li>`;
+      let d; try { d = decodeAny(t); } catch (e) { return ''; }
+      const gh = d.g && !d.g.empty ? ' <span class="muted">;</span> ' + d.g.html : '';
+      return `<li data-i="${i}"><span class="m">${d.mode}${d.edited ? ' ✏️' : ''}</span><span class="expr">${d.f ? d.f.html : ''}${gh}</span></li>`;
     }).join('');
   }
   $('hist').onclick = (e) => { const li = e.target.closest('li'); if (li) show(loadHist()[+li.dataset.i], false); };

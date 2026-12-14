@@ -212,7 +212,7 @@
     <ul class="hist" id="hist"></ul>
   </section>
 
-  <footer id="foot">Version 5 · works offline · nothing is sent anywhere</footer>
+  <footer id="foot">Version 6 · works offline · nothing is sent anywhere</footer>
 </main>
 
 <div id="cam" class="hidden">
@@ -222,7 +222,7 @@
 </div>
 
 <script src="jsQR.js"></script>
-<script src="decoder.js?v=5"></script>
+<script src="decoder.js?v=6"></script>
 <script>
 (() => {
   'use strict';
@@ -233,6 +233,7 @@
   let view = null;               // {x0,x1,y0,y1}
   let tracePt = null;
   let editing = false;
+  let pendingC = null;
 
   // ---------- decoding & rendering ----------
   // A history entry is either a QR text or a JSON string for something typed/edited
@@ -254,12 +255,37 @@
       r: d.range ? [d.range.start, d.range.end, d.range.step] : null });
   }
 
+  // Long equations come as two QR codes: one with the results (R), one with the coefficients (C)
+  const isEqPart = (f) => f && !f.E && (f.R || f.C) && !(f.R && f.C);
   function show(text, save = true) {
     let d;
     editing = false;
     try { d = decodeAny(text); }
     catch (e) { $('msg').innerHTML = '<span class="err">' + e.message + '</span>'; return; }
-    $('msg').textContent = '';
+    if (!d.custom && isEqPart(d.fields)) {
+      const prev = current && !current.custom && current.fields;
+      if (prev && isEqPart(prev) && (!!prev.C !== !!d.fields.C)) {
+        // join with the other half that was just scanned (M/S etc. from whichever has them)
+        const merged = C.fieldsToText({ ...d.fields, ...prev, ...(d.fields.C ? { C: d.fields.C } : { R: d.fields.R }) });
+        if (save) removeHistory(C.fieldsToText(prev));
+        return show(merged, save);
+      }
+      if (!d.fields.R) { // only the coefficients half
+        current = null;
+        $('result').classList.add('hidden');
+        $('msg').innerHTML = 'This is the <b>second</b> QR code of an equation. Now scan the <b>first</b> one (the calculator shows both).';
+        pendingC = d.fields;
+        return;
+      }
+    }
+    if (!d.custom && pendingC && d.fields.R && !d.fields.C && !d.fields.E) {
+      const merged = C.fieldsToText({ ...pendingC, ...d.fields, C: pendingC.C });
+      pendingC = null;
+      return show(merged, save);
+    }
+    pendingC = null;
+    $('msg').innerHTML = (!d.custom && d.mode === 'Equation' && d.fields.R && !d.fields.C)
+      ? 'If the calculator shows a <b>second QR code</b> for this equation, scan it too to add the exact coefficients.' : '';
     current = d; tracePt = null;
     if (d.angle === 'deg' || d.angle === 'rad') setAngle(d.angle === 'deg');
     if (save) addHistory(text, d);
@@ -803,6 +829,9 @@
   // ---------- history ----------
   const HKEY = 'classwiz-qr-history';
   const loadHist = () => { try { return JSON.parse(localStorage.getItem(HKEY)) || []; } catch (e) { return []; } };
+  function removeHistory(text) {
+    localStorage.setItem(HKEY, JSON.stringify(loadHist().filter((t) => t !== text)));
+  }
   function addHistory(text) {
     const h = loadHist().filter((t) => t !== text);
     h.unshift(text);

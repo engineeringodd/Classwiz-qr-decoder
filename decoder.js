@@ -54,18 +54,18 @@
   const hex2 = (n) => n.toString(16).toUpperCase().padStart(2, '0');
 
   // ---- URL -> fields ---------------------------------------------------
+  // Accepts one URL, several URLs (e.g. both QR codes of a long equation), or just the "+X-…" parts
   function parseUrl(text) {
     text = String(text || '').trim();
-    const m = text.match(/[?&]q=([^#&\s]*)/i);
-    const q = m ? m[1] : text; // also accept just the q=... part
     const fields = {};
-    q.split(/\+|%20| /).forEach((part) => {
+    text.replace(/\S*?[?&]q=/gi, '+').split(/\+|%20|\s+/).forEach((part) => {
       const mm = part.match(/^([A-Za-z])-([0-9A-Za-z]*)$/);
       if (mm) fields[mm[1].toUpperCase()] = mm[2].toUpperCase();
     });
-    if (!fields.E && !fields.M) throw new Error('This doesn\'t look like a Casio calculator QR code.');
+    if (!fields.E && !fields.M && !fields.C && !fields.R) throw new Error('This doesn\'t look like a Casio calculator QR code.');
     return fields;
   }
+  const fieldsToText = (f) => 'http://wes.casio.com/ncal/index.php?q=' + Object.entries(f).map(([k, v]) => k + '-' + v).join('+');
 
   function hexToBytes(h) {
     const out = [];
@@ -856,7 +856,7 @@
   }
 
   const api = {
-    decode, parseUrl, compileExpr, compileText, astToText, astToHtml, decodeNumber9, decodeNumber20, decodeRange,
+    decode, parseUrl, fieldsToText, compileExpr, compileText, astToText, astToHtml, decodeNumber9, decodeNumber20, decodeRange,
     decodeAnswer, solve, polyRoots, solveLinear, linearText, polyText, fmt, fmtComplex, niceForm, hexToBytes,
     integrate, derivative, TOKENS, TEMPLATES, MODES, VARS,
   };

@@ -39,7 +39,7 @@ URL: `http://wes.casio.com/ncal/index.php?q=FIELD+FIELD+...`, each field `LETTER
 | P | table range: start, end, step (9 chars each) |
 | Q | answer shown on screen (type + 23 digits + 4-digit exponent code) |
 | C | Equation mode coefficients (20 chars each) |
-| R | Equation mode results: `EQ` + 1 char + 20-char numbers. Polynomials: each solution as (real, imaginary), then turning points (x, y); there is no C field, so the app rebuilds the equation from these |
+| R | Equation mode results: `EQ` + 1 char + 20-char numbers. Polynomials: each solution as (real, imaginary), then turning points (x, y); the coefficients (C) come in a **second QR code**; with only the first one, the app rebuilds the equation from these |
 
 ### Expression bytes
 
